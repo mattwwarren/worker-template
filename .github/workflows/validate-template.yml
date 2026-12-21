@@ -7,12 +7,15 @@
 # Runs on:
 # - Push to main (when template-related files change)
 # - Pull requests to main
+# - Weekly schedule (Monday at 06:17 UTC)
 
 name: Validate Template
 
 on:
   workflow_call:
   workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
   push:
     branches: [main]
     paths:
@@ -53,6 +56,9 @@ jobs:
         run: |
           chmod +x ./scripts/templatize.sh
           ./scripts/templatize.sh .templatized
+
+      - name: Source lockfile excluded from staging
+        run: test ! -e .templatized/uv.lock
 
       - name: Install Copier
         run: pipx install copier

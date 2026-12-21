@@ -4,6 +4,8 @@ _envops:
   keep_trailing_newline: true
 _exclude:
   # Template-maintainer tooling config (cw / auto-dev tracker pin), not for generated projects
+  # The source uv.lock stays out of staging; templatize.sh bounds generated dev tools before
+  # Copier setup. See ARCHITECTURE.md invariant 9.
   - ".claude/project-config.yaml"
   - "scripts/templatize.sh"
   - ".git"
