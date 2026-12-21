@@ -84,19 +84,19 @@ def copy_env_file() -> None:
 
 
 def run_uv_sync() -> None:
-    """Install dependencies using uv sync --dev."""
+    """Install dependencies using the default uv sync."""
     log_step("Step 3/4: Install Dependencies")
 
     uv_path = shutil.which("uv")
     if not uv_path:
         log_warning("uv not found - skipping dependency installation")
         log_warning("Install uv: https://docs.astral.sh/uv/")
-        log_warning("Then run: uv sync --dev")
+        log_warning("Then run: uv sync")
         return
 
     try:
         subprocess.run(  # noqa: S603 - uv_path from shutil.which(), trusted
-            [uv_path, "sync", "--dev"],
+            [uv_path, "sync"],
             check=True,
             capture_output=True,
             text=True,
@@ -106,7 +106,7 @@ def run_uv_sync() -> None:
         log_error(f"Failed to install dependencies: {exc}")
         if exc.stderr:
             print(exc.stderr, file=sys.stderr)
-        log_warning("You can manually install later with: uv sync --dev")
+        log_warning("You can manually install later with: uv sync")
     except Exception as exc:
         log_error(f"Unexpected error during uv sync: {exc}")
 

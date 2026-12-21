@@ -31,6 +31,10 @@ uv sync
 TASKIQ_ENV=test uv run pytest
 ```
 
+By default, `uv sync` installs the `dev` dependency group in both generated
+workers and the template checkout. Use `uv sync --no-dev` to install runtime
+dependencies only.
+
 ### With DevSpace
 
 ```bash
