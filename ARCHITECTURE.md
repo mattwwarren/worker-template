@@ -41,10 +41,14 @@ The **broker singleton** (`broker.py`) is the seam between them all:
 `AioPikaBroker` (RabbitMQ transport) with `RedisAsyncResultBackend` (Redis
 holds task results only — the queue itself is RabbitMQ).
 
-Worker startup (`@broker.on_event("startup")` in `worker.py`) validates
-config, creates the async DB engine/session maker onto TaskIQ state, and
-initializes the realtime emitter when `REDIS_URL` is set; shutdown disposes
-both. Task modules are imported in `worker.py` / `tasks/__init__.py` purely
+Worker startup (`@broker.on_event(TaskiqEvents.WORKER_STARTUP)` in
+`worker.py`) validates config and initializes the realtime emitter when
+`REDIS_URL` is set; shutdown (`WORKER_SHUTDOWN`) disposes the database engine
+and closes the emitter. Hooks must be keyed by `TaskiqEvents` — taskiq never
+fires string-keyed hooks in a worker process. There is one database engine per
+process: the configured, pooled module-level engine in `db/session.py`, which
+every task and middleware reaches through `db_session.async_session_maker`.
+Task modules are imported in `worker.py` / `tasks/__init__.py` purely
 for their `@broker.task` registration side effect — a task module that isn't
 imported there does not exist as far as the broker is concerned.
 
@@ -226,14 +230,21 @@ guard that keeps the worker's copies in sync.
 
 - `TASKIQ_ENV=test` is set at the top of `worker_template/tests/conftest.py`
   before any import, so the broker singleton materializes as
-  `InMemoryBroker` — no RabbitMQ/Redis needed in tests.
-- `pytest-docker` starts Postgres from the repo-root
+  `InMemoryBroker` — no RabbitMQ needed in tests. Unit tests need neither
+  RabbitMQ nor Redis; the integration suite starts Redis as well as Postgres.
+- `pytest-docker` starts Postgres and Redis from the repo-root
   `tests/docker-compose.yml`; migrations run via real Alembic; a filelock
   refcount makes container setup/teardown xdist-safe, with one database per
   xdist worker.
 - `worker_template/tests/unit/` never touches the DB (its conftest no-ops
   the `reset_db` fixture); `tests/integration/` runs against the real
-  Postgres, marked `@pytest.mark.integration`.
+  Postgres (plus Redis for the lifecycle test), marked
+  `@pytest.mark.integration`.
+- `worker_template/tests/integration/test_worker_lifecycle.py` spawns a
+  worker process and subscribes to the `socketio` channel on real Redis; it
+  asserts the completion event, the exact `org:<tenant>` room, one engine
+  disposal and a cleared emitter at shutdown. Its helper is
+  `worker_template/tests/fixtures/worker_lifecycle.py`.
 
 ## Deployment
 
