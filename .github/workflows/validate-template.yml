@@ -80,7 +80,7 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: cd /tmp/test-project && uv sync --extra dev
+        run: cd /tmp/test-project && uv sync
 
       - name: Generated project passes its own pre-commit
         run: |
