@@ -8,7 +8,7 @@ os.environ["TASKIQ_ENV"] = "test"
 import asyncio
 import contextlib
 import socket
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 
 import alembic.command as alembic_command
@@ -224,13 +224,13 @@ async def engine(
     database_url: str,
     alembic_config: Config,
     alembic_engine: Engine,
-) -> AsyncEngine:
+) -> AsyncGenerator[AsyncEngine]:
     """Create async database engine for test session."""
     await asyncio.to_thread(run_migrations, alembic_config, alembic_engine)
     test_engine = create_async_engine(database_url, poolclass=NullPool)
     db_session.engine = test_engine
     db_session.async_session_maker = create_session_maker(test_engine)
-    yield test_engine  # type: ignore[misc]
+    yield test_engine
     await truncate_tables(test_engine, alembic_config, alembic_engine)
     await test_engine.dispose()
 
@@ -245,10 +245,10 @@ def session_maker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
 async def session(
     session_maker: async_sessionmaker[AsyncSession],
     reset_db: None,
-) -> AsyncSession:
+) -> AsyncGenerator[AsyncSession]:
     """Provide a database session for tests that need direct database access."""
     async with session_maker() as session:
-        yield session  # type: ignore[misc]
+        yield session
 
 
 @pytest.fixture(autouse=True)

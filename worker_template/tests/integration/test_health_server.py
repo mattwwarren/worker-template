@@ -7,7 +7,7 @@ from worker_template.health_server import health_app
 
 
 @pytest.mark.integration
-async def test_health_endpoint():
+async def test_health_endpoint() -> None:
     """Verify the health check endpoint returns healthy status."""
     transport = ASGITransport(app=health_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -18,7 +18,7 @@ async def test_health_endpoint():
 
 
 @pytest.mark.integration
-async def test_ready_endpoint():
+async def test_ready_endpoint() -> None:
     """Verify the readiness check endpoint returns ready status."""
     transport = ASGITransport(app=health_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

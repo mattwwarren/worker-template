@@ -65,7 +65,7 @@ python_version = "3.14"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
-exclude = ["alembic/versions", "worker_template/tests"]
+exclude = ["alembic/versions"]
 
 [[tool.mypy.overrides]]
 module = [

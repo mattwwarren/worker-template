@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from worker_template.models.task_execution import TaskExecution, TaskStatus
 from worker_template.services.task_execution_service import (
@@ -15,21 +15,21 @@ from worker_template.services.task_execution_service import (
 )
 
 
-def make_mock_session():
+def make_mock_session() -> AsyncMock:
     """Create a mock AsyncSession."""
     return AsyncMock()
 
 
 def make_task_execution(
     *,
-    task_name="test_task",
-    status=TaskStatus.PENDING,
-    tenant_id=None,
-    retry_count=0,
-    max_retries=3,
-    started_at=None,
-    completed_at=None,
-):
+    task_name: str = "test_task",
+    status: TaskStatus = TaskStatus.PENDING,
+    tenant_id: UUID | None = None,
+    retry_count: int = 0,
+    max_retries: int = 3,
+    started_at: datetime | None = None,
+    completed_at: datetime | None = None,
+) -> MagicMock:
     """Create a TaskExecution-like mock."""
     task = MagicMock(spec=TaskExecution)
     task.id = uuid4()
@@ -48,7 +48,7 @@ def make_task_execution(
 
 
 class TestCreateTaskExecution:
-    async def test_creates_and_returns_task(self):
+    async def test_creates_and_returns_task(self) -> None:
         session = make_mock_session()
         tenant_id = uuid4()
 
@@ -77,11 +77,11 @@ class TestCreateTaskExecution:
             session.refresh.assert_called_once_with(mock_task)
             assert result is mock_task
 
-    async def test_creates_with_optional_fields(self):
+    async def test_creates_with_optional_fields(self) -> None:
         session = make_mock_session()
         tenant_id = uuid4()
         parent_id = uuid4()
-        config = {"key": "value"}
+        config: dict[str, object] = {"key": "value"}
 
         with patch("worker_template.services.task_execution_service.TaskExecution") as mock_te:
             mock_task = MagicMock()
@@ -108,7 +108,7 @@ class TestCreateTaskExecution:
             )
             assert result is mock_task
 
-    async def test_config_snapshot_is_deep_copied(self):
+    async def test_config_snapshot_is_deep_copied(self) -> None:
         session = make_mock_session()
         tenant_id = uuid4()
         inner = [1, 2]
@@ -138,7 +138,7 @@ class TestCreateTaskExecution:
 
 
 class TestGetTaskExecution:
-    async def test_returns_task_when_found(self):
+    async def test_returns_task_when_found(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution()
@@ -152,7 +152,7 @@ class TestGetTaskExecution:
         assert result is mock_task
         session.execute.assert_called_once()
 
-    async def test_returns_none_when_not_found(self):
+    async def test_returns_none_when_not_found(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
 
@@ -164,7 +164,7 @@ class TestGetTaskExecution:
 
         assert result is None
 
-    async def test_filters_by_tenant_id(self):
+    async def test_filters_by_tenant_id(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         tenant_id = uuid4()
@@ -181,7 +181,7 @@ class TestGetTaskExecution:
 
 
 class TestUpdateTaskStatus:
-    async def test_updates_status(self):
+    async def test_updates_status(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution(status=TaskStatus.PENDING)
@@ -199,7 +199,7 @@ class TestUpdateTaskStatus:
             session.refresh.assert_called_once_with(mock_task)
             assert result is mock_task
 
-    async def test_returns_none_when_task_not_found(self):
+    async def test_returns_none_when_task_not_found(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
 
@@ -212,7 +212,7 @@ class TestUpdateTaskStatus:
             assert result is None
             session.add.assert_not_called()
 
-    async def test_sets_started_at_on_running(self):
+    async def test_sets_started_at_on_running(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution(status=TaskStatus.PENDING, started_at=None)
@@ -226,7 +226,7 @@ class TestUpdateTaskStatus:
             assert mock_task.started_at is not None
             assert isinstance(mock_task.started_at, datetime)
 
-    async def test_does_not_overwrite_started_at(self):
+    async def test_does_not_overwrite_started_at(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         original_started = datetime(2024, 1, 1)
@@ -240,7 +240,7 @@ class TestUpdateTaskStatus:
 
             assert mock_task.started_at == original_started
 
-    async def test_sets_completed_at_for_terminal_statuses(self):
+    async def test_sets_completed_at_for_terminal_statuses(self) -> None:
         for status in _TERMINAL_STATUSES:
             session = make_mock_session()
             task_id = uuid4()
@@ -254,7 +254,7 @@ class TestUpdateTaskStatus:
 
                 assert mock_task.completed_at is not None, f"completed_at not set for {status}"
 
-    async def test_increments_retry_count_on_retrying(self):
+    async def test_increments_retry_count_on_retrying(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution(retry_count=1)
@@ -267,7 +267,7 @@ class TestUpdateTaskStatus:
 
             assert mock_task.retry_count == 2
 
-    async def test_sets_optional_fields(self):
+    async def test_sets_optional_fields(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution()
@@ -291,7 +291,7 @@ class TestUpdateTaskStatus:
             assert mock_task.result_url == "s3://bucket/result"
             assert mock_task.completed_steps == 5
 
-    async def test_does_not_set_optional_fields_when_none(self):
+    async def test_does_not_set_optional_fields_when_none(self) -> None:
         session = make_mock_session()
         task_id = uuid4()
         mock_task = make_task_execution()
@@ -310,7 +310,7 @@ class TestUpdateTaskStatus:
 
 
 class TestListTaskExecutions:
-    async def test_returns_tasks_for_tenant(self):
+    async def test_returns_tasks_for_tenant(self) -> None:
         session = make_mock_session()
         tenant_id = uuid4()
         mock_tasks = [make_task_execution(), make_task_execution()]
@@ -326,7 +326,7 @@ class TestListTaskExecutions:
         assert result == mock_tasks
         session.execute.assert_called_once()
 
-    async def test_returns_empty_list(self):
+    async def test_returns_empty_list(self) -> None:
         session = make_mock_session()
         tenant_id = uuid4()
 
@@ -342,7 +342,7 @@ class TestListTaskExecutions:
 
 
 class TestGetChildTasks:
-    async def test_returns_child_tasks(self):
+    async def test_returns_child_tasks(self) -> None:
         session = make_mock_session()
         parent_id = uuid4()
         child_tasks = [make_task_execution(), make_task_execution()]
@@ -358,7 +358,7 @@ class TestGetChildTasks:
         assert result == child_tasks
         session.execute.assert_called_once()
 
-    async def test_returns_empty_for_no_children(self):
+    async def test_returns_empty_for_no_children(self) -> None:
         session = make_mock_session()
         parent_id = uuid4()
 
@@ -374,13 +374,13 @@ class TestGetChildTasks:
 
 
 class TestTerminalStatuses:
-    def test_terminal_statuses_contains_expected(self):
+    def test_terminal_statuses_contains_expected(self) -> None:
         assert TaskStatus.COMPLETED in _TERMINAL_STATUSES
         assert TaskStatus.FAILED in _TERMINAL_STATUSES
         assert TaskStatus.CANCELLED in _TERMINAL_STATUSES
         assert TaskStatus.PARTIAL in _TERMINAL_STATUSES
 
-    def test_non_terminal_statuses_excluded(self):
+    def test_non_terminal_statuses_excluded(self) -> None:
         assert TaskStatus.PENDING not in _TERMINAL_STATUSES
         assert TaskStatus.RUNNING not in _TERMINAL_STATUSES
         assert TaskStatus.RETRYING not in _TERMINAL_STATUSES

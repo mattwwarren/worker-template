@@ -9,7 +9,7 @@ from worker_template.core.metrics import (
 )
 
 
-def test_metrics_exist():
+def test_metrics_exist() -> None:
     """Verify all expected metrics are registered."""
     assert tasks_started_total is not None
     assert tasks_completed_total is not None

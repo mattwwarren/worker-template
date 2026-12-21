@@ -9,7 +9,7 @@ import pytest
 from worker_template.middleware.metrics_mw import _TASK_START_TIME_KEY, MetricsMiddleware
 
 
-def make_message(task_name="test_task", labels=None):
+def make_message(task_name: str = "test_task", labels: dict[str, object] | None = None) -> MagicMock:
     """Create a mock TaskIQ message."""
     msg = MagicMock()
     msg.task_id = str(uuid4())
@@ -19,7 +19,7 @@ def make_message(task_name="test_task", labels=None):
     return msg
 
 
-def make_result(is_err=False, error=None):
+def make_result(is_err: bool = False, error: str | BaseException | None = None) -> MagicMock:
     """Create a mock TaskIQ result."""
     result = MagicMock()
     result.is_err = is_err
@@ -29,10 +29,10 @@ def make_result(is_err=False, error=None):
 
 class TestMetricsMiddlewarePreExecute:
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> MetricsMiddleware:
         return MetricsMiddleware()
 
-    async def test_increments_started_counter(self, middleware):
+    async def test_increments_started_counter(self, middleware: MetricsMiddleware) -> None:
         msg = make_message(task_name="my_task")
 
         with patch("worker_template.middleware.metrics_mw.tasks_started_total") as mock_counter:
@@ -44,7 +44,7 @@ class TestMetricsMiddlewarePreExecute:
             mock_counter.labels.assert_called_once()
             mock_labels.inc.assert_called_once()
 
-    async def test_increments_in_progress_gauge(self, middleware):
+    async def test_increments_in_progress_gauge(self, middleware: MetricsMiddleware) -> None:
         msg = make_message(task_name="my_task")
 
         with patch("worker_template.middleware.metrics_mw.tasks_in_progress") as mock_gauge:
@@ -56,7 +56,7 @@ class TestMetricsMiddlewarePreExecute:
             mock_gauge.labels.assert_called_once_with(task_name="my_task")
             mock_labels.inc.assert_called_once()
 
-    async def test_stores_start_time_in_labels(self, middleware):
+    async def test_stores_start_time_in_labels(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
 
         await middleware.pre_execute(msg)
@@ -65,7 +65,7 @@ class TestMetricsMiddlewarePreExecute:
         # Should be a string representation of a float
         float(msg.labels[_TASK_START_TIME_KEY])
 
-    async def test_returns_message(self, middleware):
+    async def test_returns_message(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
 
         result = await middleware.pre_execute(msg)
@@ -75,10 +75,10 @@ class TestMetricsMiddlewarePreExecute:
 
 class TestMetricsMiddlewarePostExecute:
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> MetricsMiddleware:
         return MetricsMiddleware()
 
-    async def test_decrements_in_progress_on_success(self, middleware):
+    async def test_decrements_in_progress_on_success(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=False)
@@ -91,7 +91,7 @@ class TestMetricsMiddlewarePostExecute:
 
             mock_labels.dec.assert_called_once()
 
-    async def test_increments_completed_on_success(self, middleware):
+    async def test_increments_completed_on_success(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=False)
@@ -104,7 +104,7 @@ class TestMetricsMiddlewarePostExecute:
 
             mock_labels.inc.assert_called_once()
 
-    async def test_increments_failed_on_error(self, middleware):
+    async def test_increments_failed_on_error(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=True, error="boom")
@@ -117,7 +117,7 @@ class TestMetricsMiddlewarePostExecute:
 
             mock_labels.inc.assert_called_once()
 
-    async def test_records_duration_when_start_time_present(self, middleware):
+    async def test_records_duration_when_start_time_present(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         # The middleware stamps start time with time.monotonic(), which has no
         # fixed epoch (e.g. system uptime). A hardcoded value like "1000.0"
@@ -138,7 +138,7 @@ class TestMetricsMiddlewarePostExecute:
             observed_duration = mock_labels.observe.call_args[0][0]
             assert observed_duration > 0
 
-    async def test_no_duration_when_start_time_missing(self, middleware):
+    async def test_no_duration_when_start_time_missing(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         # No start time in labels
         result = make_result(is_err=False)
@@ -151,10 +151,10 @@ class TestMetricsMiddlewarePostExecute:
 
 class TestMetricsMiddlewareOnError:
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> MetricsMiddleware:
         return MetricsMiddleware()
 
-    async def test_decrements_in_progress(self, middleware):
+    async def test_decrements_in_progress(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=True)
@@ -168,7 +168,7 @@ class TestMetricsMiddlewareOnError:
 
             mock_labels.dec.assert_called_once()
 
-    async def test_increments_failed_counter(self, middleware):
+    async def test_increments_failed_counter(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=True)
@@ -182,7 +182,7 @@ class TestMetricsMiddlewareOnError:
 
             mock_labels.inc.assert_called_once()
 
-    async def test_records_duration_on_error(self, middleware):
+    async def test_records_duration_on_error(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         msg.labels[_TASK_START_TIME_KEY] = "1000.0"
         result = make_result(is_err=True)
@@ -196,7 +196,7 @@ class TestMetricsMiddlewareOnError:
 
             mock_labels.observe.assert_called_once()
 
-    async def test_no_duration_when_start_time_missing(self, middleware):
+    async def test_no_duration_when_start_time_missing(self, middleware: MetricsMiddleware) -> None:
         msg = make_message()
         result = make_result(is_err=True)
         exc = RuntimeError("crash")

@@ -7,7 +7,7 @@ from worker_template.middleware.state_tracking import StateTrackingMiddleware
 
 
 class TestStateTrackingExtraction:
-    def test_extract_from_labels(self):
+    def test_extract_from_labels(self) -> None:
         mw = StateTrackingMiddleware()
         task_id = uuid4()
         msg = MagicMock()
@@ -16,7 +16,7 @@ class TestStateTrackingExtraction:
         result = mw._extract_task_execution_id(msg)
         assert result == task_id
 
-    def test_extract_from_kwargs(self):
+    def test_extract_from_kwargs(self) -> None:
         mw = StateTrackingMiddleware()
         task_id = uuid4()
         msg = MagicMock()
@@ -25,7 +25,7 @@ class TestStateTrackingExtraction:
         result = mw._extract_task_execution_id(msg)
         assert result == task_id
 
-    def test_extract_from_raw_input(self):
+    def test_extract_from_raw_input(self) -> None:
         mw = StateTrackingMiddleware()
         task_id = uuid4()
         msg = MagicMock()
@@ -34,7 +34,7 @@ class TestStateTrackingExtraction:
         result = mw._extract_task_execution_id(msg)
         assert result == task_id
 
-    def test_extract_none_when_missing(self):
+    def test_extract_none_when_missing(self) -> None:
         mw = StateTrackingMiddleware()
         msg = MagicMock()
         msg.labels = {}
@@ -42,7 +42,7 @@ class TestStateTrackingExtraction:
         result = mw._extract_task_execution_id(msg)
         assert result is None
 
-    def test_extract_none_for_invalid_uuid(self):
+    def test_extract_none_for_invalid_uuid(self) -> None:
         mw = StateTrackingMiddleware()
         msg = MagicMock()
         msg.labels = {"task_execution_id": "not-a-uuid"}
