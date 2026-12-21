@@ -16,7 +16,11 @@ from worker_template.realtime.contracts import (
 _SESSION_MAKER = "worker_template.db.session.async_session_maker"
 
 
-def make_message(task_name="test_task", labels=None, kwargs=None):
+def make_message(
+    task_name: str = "test_task",
+    labels: dict[str, object] | None = None,
+    kwargs: dict[str, object] | None = None,
+) -> MagicMock:
     """Create a mock TaskIQ message."""
     msg = MagicMock()
     msg.task_id = str(uuid4())
@@ -26,7 +30,7 @@ def make_message(task_name="test_task", labels=None, kwargs=None):
     return msg
 
 
-def make_result(is_err=False, error=None):
+def make_result(is_err: bool = False, error: str | BaseException | None = None) -> MagicMock:
     """Create a mock TaskIQ result."""
     result = MagicMock()
     result.is_err = is_err
@@ -34,7 +38,7 @@ def make_result(is_err=False, error=None):
     return result
 
 
-def make_mock_session():
+def make_mock_session() -> tuple[AsyncMock, AsyncMock]:
     """Create a mock async session that supports async context manager."""
     mock_session = AsyncMock()
     mock_ctx = AsyncMock()
@@ -47,10 +51,10 @@ class TestEmitStatusEvent:
     """Tests for the _emit_status_event private method."""
 
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> StateTrackingMiddleware:
         return StateTrackingMiddleware()
 
-    async def test_emits_status_changed_for_running(self, middleware):
+    async def test_emits_status_changed_for_running(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event emits TASK_STATUS_CHANGED for RUNNING status."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -77,7 +81,7 @@ class TestEmitStatusEvent:
             assert event_data.task_id == task_id
             assert event_data.status == TaskStatus.RUNNING.value
 
-    async def test_emits_completed_event(self, middleware):
+    async def test_emits_completed_event(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event emits TASK_COMPLETED for COMPLETED status."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -103,7 +107,7 @@ class TestEmitStatusEvent:
             event_data = call_args[0][2]
             assert event_data.task_id == task_id
 
-    async def test_emits_failed_event(self, middleware):
+    async def test_emits_failed_event(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event emits TASK_FAILED for FAILED status."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -130,7 +134,7 @@ class TestEmitStatusEvent:
             assert event_data.task_id == task_id
             assert event_data.error_detail == "Something broke"
 
-    async def test_noop_without_tenant_id(self, middleware):
+    async def test_noop_without_tenant_id(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event is a no-op when tenant_id is not available."""
         task_id = uuid4()
         msg = make_message(
@@ -145,7 +149,7 @@ class TestEmitStatusEvent:
 
             mock_emit.assert_not_awaited()
 
-    async def test_noop_without_task_execution_id(self, middleware):
+    async def test_noop_without_task_execution_id(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event is a no-op when task_execution_id is not available."""
         tenant_id = uuid4()
         msg = make_message(
@@ -160,7 +164,7 @@ class TestEmitStatusEvent:
 
             mock_emit.assert_not_awaited()
 
-    async def test_swallows_emit_exception(self, middleware):
+    async def test_swallows_emit_exception(self, middleware: StateTrackingMiddleware) -> None:
         """_emit_status_event catches and logs exceptions without raising."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -186,10 +190,10 @@ class TestPreExecuteEmit:
     """Tests that pre_execute emits events after DB update."""
 
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> StateTrackingMiddleware:
         return StateTrackingMiddleware()
 
-    async def test_emits_running_event(self, middleware):
+    async def test_emits_running_event(self, middleware: StateTrackingMiddleware) -> None:
         """pre_execute emits RUNNING status event after DB commit."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -220,10 +224,10 @@ class TestPostExecuteEmit:
     """Tests that post_execute emits events after DB update."""
 
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> StateTrackingMiddleware:
         return StateTrackingMiddleware()
 
-    async def test_emits_completed_on_success(self, middleware):
+    async def test_emits_completed_on_success(self, middleware: StateTrackingMiddleware) -> None:
         """post_execute emits TASK_COMPLETED event on success."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -249,7 +253,7 @@ class TestPostExecuteEmit:
             call_args = mock_emit.call_args
             assert call_args[0][1] == TASK_COMPLETED
 
-    async def test_emits_failed_on_error(self, middleware):
+    async def test_emits_failed_on_error(self, middleware: StateTrackingMiddleware) -> None:
         """post_execute emits TASK_FAILED event on error."""
         task_id = uuid4()
         tenant_id = uuid4()
@@ -280,28 +284,28 @@ class TestExtractTenantId:
     """Tests for _extract_tenant_id method."""
 
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> StateTrackingMiddleware:
         return StateTrackingMiddleware()
 
-    def test_extract_from_direct_kwarg(self, middleware):
+    def test_extract_from_direct_kwarg(self, middleware: StateTrackingMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(kwargs={"tenant_id": str(tenant_id)})
         assert middleware._extract_tenant_id(msg) == tenant_id
 
-    def test_extract_from_raw_input(self, middleware):
+    def test_extract_from_raw_input(self, middleware: StateTrackingMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(kwargs={"raw_input": {"tenant_id": str(tenant_id)}})
         assert middleware._extract_tenant_id(msg) == tenant_id
 
-    def test_extract_from_labels(self, middleware):
+    def test_extract_from_labels(self, middleware: StateTrackingMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(labels={"tenant_id": str(tenant_id)})
         assert middleware._extract_tenant_id(msg) == tenant_id
 
-    def test_returns_none_when_missing(self, middleware):
+    def test_returns_none_when_missing(self, middleware: StateTrackingMiddleware) -> None:
         msg = make_message(kwargs={}, labels={})
         assert middleware._extract_tenant_id(msg) is None
 
-    def test_returns_none_for_invalid_uuid(self, middleware):
+    def test_returns_none_for_invalid_uuid(self, middleware: StateTrackingMiddleware) -> None:
         msg = make_message(kwargs={"tenant_id": "not-a-uuid"})
         assert middleware._extract_tenant_id(msg) is None

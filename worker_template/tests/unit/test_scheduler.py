@@ -4,7 +4,7 @@ from taskiq import TaskiqScheduler
 from taskiq.schedule_sources import LabelScheduleSource
 
 
-def test_scheduler_wired_to_broker_and_label_source():
+def test_scheduler_wired_to_broker_and_label_source() -> None:
     from worker_template.broker import broker
     from worker_template.scheduler import label_source, scheduler
 

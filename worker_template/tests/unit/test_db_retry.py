@@ -15,25 +15,25 @@ from worker_template.db.retry import (
 
 
 class TestDefaultConstants:
-    def test_default_max_attempts(self):
+    def test_default_max_attempts(self) -> None:
         assert DEFAULT_MAX_ATTEMPTS == 3
 
-    def test_default_wait_multiplier(self):
+    def test_default_wait_multiplier(self) -> None:
         assert DEFAULT_WAIT_MULTIPLIER == 1
 
-    def test_default_min_wait(self):
+    def test_default_min_wait(self) -> None:
         assert DEFAULT_MIN_WAIT == 1
 
-    def test_default_max_wait(self):
+    def test_default_max_wait(self) -> None:
         assert DEFAULT_MAX_WAIT == 10
 
 
 class TestDbRetryDecorator:
-    async def test_no_retry_on_success(self):
+    async def test_no_retry_on_success(self) -> None:
         call_count = 0
 
         @db_retry
-        async def my_func():
+        async def my_func() -> str:
             nonlocal call_count
             call_count += 1
             return "ok"
@@ -43,11 +43,11 @@ class TestDbRetryDecorator:
         assert result == "ok"
         assert call_count == 1
 
-    async def test_retries_on_operational_error(self):
+    async def test_retries_on_operational_error(self) -> None:
         call_count = 0
 
         @create_db_retry(max_attempts=3, min_wait=0, max_wait=0, wait_multiplier=0)
-        async def flaky_func():
+        async def flaky_func() -> str:
             nonlocal call_count
             call_count += 1
             if call_count < 3:
@@ -60,11 +60,11 @@ class TestDbRetryDecorator:
         assert result == "recovered"
         assert call_count == 3
 
-    async def test_raises_after_max_attempts(self):
+    async def test_raises_after_max_attempts(self) -> None:
         call_count = 0
 
         @create_db_retry(max_attempts=2, min_wait=0, max_wait=0, wait_multiplier=0)
-        async def always_fails():
+        async def always_fails() -> None:
             nonlocal call_count
             call_count += 1
             msg = "connection lost"
@@ -75,11 +75,11 @@ class TestDbRetryDecorator:
 
         assert call_count == 2
 
-    async def test_does_not_retry_non_operational_errors(self):
+    async def test_does_not_retry_non_operational_errors(self) -> None:
         call_count = 0
 
         @db_retry
-        async def raises_value_error():
+        async def raises_value_error() -> None:
             nonlocal call_count
             call_count += 1
             msg = "not a db error"
@@ -92,15 +92,15 @@ class TestDbRetryDecorator:
 
 
 class TestCreateDbRetry:
-    def test_returns_callable_decorator(self):
+    def test_returns_callable_decorator(self) -> None:
         decorator = create_db_retry()
         assert callable(decorator)
 
-    async def test_custom_max_attempts(self):
+    async def test_custom_max_attempts(self) -> None:
         call_count = 0
 
         @create_db_retry(max_attempts=5, min_wait=0, max_wait=0, wait_multiplier=0)
-        async def flaky():
+        async def flaky() -> str:
             nonlocal call_count
             call_count += 1
             if call_count < 5:
@@ -113,9 +113,9 @@ class TestCreateDbRetry:
         assert result == "ok"
         assert call_count == 5
 
-    async def test_preserves_function_return_value(self):
+    async def test_preserves_function_return_value(self) -> None:
         @create_db_retry(min_wait=0, max_wait=0, wait_multiplier=0)
-        async def returns_dict():
+        async def returns_dict() -> dict[str, str | int]:
             return {"key": "value", "count": 42}
 
         result = await returns_dict()
@@ -124,7 +124,7 @@ class TestCreateDbRetry:
 
 
 class TestLogRetryAttempt:
-    def test_logs_without_error(self):
+    def test_logs_without_error(self) -> None:
         """Ensure _log_retry_attempt doesn't crash with mock state."""
         from unittest.mock import MagicMock, patch
 
@@ -143,7 +143,7 @@ class TestLogRetryAttempt:
             call_kwargs = mock_logger.warning.call_args
             assert call_kwargs[1]["extra"]["attempt"] == 2
 
-    def test_handles_no_next_action(self):
+    def test_handles_no_next_action(self) -> None:
         from unittest.mock import MagicMock, patch
 
         mock_state = MagicMock()
@@ -160,7 +160,7 @@ class TestLogRetryAttempt:
             extra = mock_logger.warning.call_args[1]["extra"]
             assert extra["wait_seconds"] == 0
 
-    def test_handles_no_outcome(self):
+    def test_handles_no_outcome(self) -> None:
         from unittest.mock import MagicMock, patch
 
         mock_state = MagicMock()

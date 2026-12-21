@@ -18,38 +18,38 @@ from worker_template.core.logging import (
 class TestSetAndGetTaskContext:
     """Tests for set_task_context / get_* accessors."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         clear_task_context()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         clear_task_context()
 
-    def test_defaults_are_none(self):
+    def test_defaults_are_none(self) -> None:
         assert get_task_id() is None
         assert get_tenant_id() is None
         assert get_task_name() is None
 
-    def test_set_all_fields(self):
+    def test_set_all_fields(self) -> None:
         set_task_context(task_id="t-1", tenant_id="ten-1", task_name="my_task")
 
         assert get_task_id() == "t-1"
         assert get_tenant_id() == "ten-1"
         assert get_task_name() == "my_task"
 
-    def test_set_partial_fields(self):
+    def test_set_partial_fields(self) -> None:
         set_task_context(task_id="t-2")
 
         assert get_task_id() == "t-2"
         assert get_tenant_id() is None
         assert get_task_name() is None
 
-    def test_overwrite_existing_values(self):
+    def test_overwrite_existing_values(self) -> None:
         set_task_context(task_id="old")
         set_task_context(task_id="new")
 
         assert get_task_id() == "new"
 
-    def test_none_values_are_ignored(self):
+    def test_none_values_are_ignored(self) -> None:
         set_task_context(task_id="keep")
         set_task_context(task_id=None)
 
@@ -57,13 +57,13 @@ class TestSetAndGetTaskContext:
 
 
 class TestClearTaskContext:
-    def setup_method(self):
+    def setup_method(self) -> None:
         clear_task_context()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         clear_task_context()
 
-    def test_clear_resets_all(self):
+    def test_clear_resets_all(self) -> None:
         set_task_context(task_id="t-1", tenant_id="ten-1", task_name="name")
         clear_task_context()
 
@@ -73,17 +73,17 @@ class TestClearTaskContext:
 
 
 class TestGetLoggingContext:
-    def setup_method(self):
+    def setup_method(self) -> None:
         clear_task_context()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         clear_task_context()
 
-    def test_returns_dict_with_all_keys(self):
+    def test_returns_dict_with_all_keys(self) -> None:
         ctx = get_logging_context()
         assert set(ctx.keys()) == {"task_id", "tenant_id", "task_name"}
 
-    def test_returns_set_values(self):
+    def test_returns_set_values(self) -> None:
         set_task_context(task_id="abc", tenant_id="org-1", task_name="proc")
         ctx = get_logging_context()
 
@@ -91,7 +91,7 @@ class TestGetLoggingContext:
         assert ctx["tenant_id"] == "org-1"
         assert ctx["task_name"] == "proc"
 
-    def test_returns_none_for_unset(self):
+    def test_returns_none_for_unset(self) -> None:
         ctx = get_logging_context()
 
         assert ctx["task_id"] is None
@@ -100,13 +100,13 @@ class TestGetLoggingContext:
 
 
 class TestLogWithContext:
-    def setup_method(self):
+    def setup_method(self) -> None:
         clear_task_context()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         clear_task_context()
 
-    def test_logs_at_correct_level(self):
+    def test_logs_at_correct_level(self) -> None:
         logger = MagicMock(spec=logging.Logger)
 
         log_with_context(logger, logging.WARNING, "test warning")
@@ -116,7 +116,7 @@ class TestLogWithContext:
         assert args[0][0] == logging.WARNING
         assert args[0][1] == "test warning"
 
-    def test_merges_context_into_extra(self):
+    def test_merges_context_into_extra(self) -> None:
         set_task_context(task_id="ctx-id")
         logger = MagicMock(spec=logging.Logger)
 
@@ -127,7 +127,7 @@ class TestLogWithContext:
         assert extra["task_id"] == "ctx-id"
         assert extra["custom"] == "val"
 
-    def test_context_without_extra(self):
+    def test_context_without_extra(self) -> None:
         set_task_context(task_name="task_a")
         logger = MagicMock(spec=logging.Logger)
 
@@ -139,12 +139,12 @@ class TestLogWithContext:
 
 
 class TestGetLogger:
-    def test_returns_logger_with_name(self):
+    def test_returns_logger_with_name(self) -> None:
         logger = get_logger("my.module")
         assert isinstance(logger, logging.Logger)
         assert logger.name == "my.module"
 
-    def test_returns_logger_with_dunder_name(self):
+    def test_returns_logger_with_dunder_name(self) -> None:
         logger = get_logger(__name__)
         assert isinstance(logger, logging.Logger)
         assert logger.name == __name__
