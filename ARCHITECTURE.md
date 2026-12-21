@@ -253,13 +253,14 @@ guard that keeps the worker's copies in sync.
   and enforces `--fail-under=90`. `validate-template.yml` templatizes the
   repo, generates a project via Copier for each `enable_scheduler` matrix
   leg, and validates the generated output's own pre-commit/lint/mypy/Docker
-  build — see the generated-output drift principle (§7 P4). Together these
-  are the 7 required status checks branch protection enforces on `main`
+  build on every PR and weekly (Monday at 06:17 UTC) — see the generated-output
+  drift principle (§7 P4). Together these are the 7 required status checks
+  branch protection enforces on `main`
   (Pre-commit checks, Lint, Type Check, Unit Tests, Integration Tests,
   Coverage Check, Validate (default)); merging is via `/ship-it`, which arms
   `gh pr merge --auto` once they're required (see
-  `.claude/commands/ship-it.md`). Dependency version ceilings follow the
-  same pattern — see §7 P3.
+  `.claude/commands/ship-it.md`). Generated gate-tool bounds are described in
+  §7 P6; §7 P3 covers temporary root-level migration holdbacks.
 
 ## Invariants (the short list)
 
@@ -281,6 +282,9 @@ The fuller rationale behind these — the why, not just the what — lives in
 7. Task registration is import-driven — new task modules must be imported in
    `tasks/__init__.py`.
 8. The broker is env-switched: tests always run on `InMemoryBroker`.
+9. Generated Copier projects omit the source `uv.lock` and resolve dependencies
+   fresh; generated Ruff and mypy stay within verified minor ranges, and
+   `validate-template.yml` validates both variants weekly. *(see §7 P6)*
 
 ## 7. Principles
 
@@ -310,16 +314,18 @@ header. Hand-editing a migration silently decouples it from the model
 diff it was generated to represent, and the next autogenerate run won't
 know to reconcile a change nobody told it about.
 
-### P3. Dependency version ceilings carry an expiry
+### P3. Root dependency holdbacks carry an expiry
 
-A holdback ceiling (`[tool.uv].constraint-dependencies` in `pyproject.toml`)
-is only added paired with a tracked follow-up ticket to re-verify and lift
-it — it is a "not yet" ceiling, never a "not ever" one. PR #5 added six
-holdbacks (aio-pika, aiormq, pamqp, redis, mypy, starlette/fastapi) after a
-safe-sweep upgrade; PRs #6 and #7 each lifted their share once the breaking
-major was vetted. `pyproject.toml` currently has no `[tool.uv]` section at
-all — every ceiling that was added has since been resolved, none left to
-silently rot into a permanent floor nobody revisits.
+A root-level holdback ceiling (`[tool.uv].constraint-dependencies` in
+`pyproject.toml`) is only added paired with a tracked follow-up ticket to
+re-verify and lift it — it is a "not yet" ceiling, never a "not ever" one.
+PR #5 added six holdbacks (aio-pika, aiormq, pamqp, redis, mypy,
+starlette/fastapi) after a safe-sweep upgrade; PRs #6 and #7 each lifted
+their share once the breaking major was vetted. `pyproject.toml` currently
+has no `[tool.uv]` section at all — every ceiling that was added has since
+been resolved, none left to silently rot into a permanent floor nobody
+revisits. This applies to root-level migration holdbacks; generated
+gate-tool bounds follow P6.
 
 ### P4. Generated-output drift is CI-gated, not manually policed
 
@@ -344,6 +350,20 @@ module-level constant instead of inlining it into every f-string —
 `f"{_STATE_TRACKING_SETTINGS}.task_retry_enabled"` everywhere a settings
 attribute needs monkeypatching, instead of ten copies of the full dotted
 path at ten different line lengths.
+
+### P6. Generated gate tooling uses bounded fresh resolution
+
+`scripts/templatize.sh` omits the source `uv.lock`, so generated projects
+resolve dependencies fresh. Its `cap_dependency` function bounds Ruff to
+`<0.17` and mypy to `<2.4` in the generated `pyproject.toml` dev group. These
+ongoing gate-tool bounds are separate from P3's temporary root-level migration
+holdbacks, and do not need an expiry ticket.
+
+Review each tool's lower and upper bounds together during upgrades, and run
+both scheduler variants through `validate-template.yml`. The weekly run
+(Monday at 06:17 UTC) checks fresh resolution for regressions within the
+allowed ranges. Adopting a newer minor requires deliberately updating its
+upper bound and validating both variants.
 
 ## 8. Anti-patterns
 
