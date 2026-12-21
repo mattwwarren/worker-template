@@ -17,11 +17,25 @@ A reusable Copier template for TaskIQ async worker services.
 
 ### As a Template (via Copier)
 
+Generate a project from a fresh clone of the public `main` branch. Run these
+commands from an empty parent directory on Linux.
+
+Prerequisites: Bash, Git, rsync, GNU sed, Python 3.14, Copier 9 or newer, and
+uv.
+
 ```bash
-copier copy gh:mattwwarren/worker-template --vcs-ref copier ./my-worker
+git clone --depth 1 --branch main https://github.com/mattwwarren/worker-template.git worker-template
+./worker-template/scripts/templatize.sh .templatized
+copier copy --trust --defaults --data project_name="My Worker" ./worker-template/.templatized ./my-worker
 cd my-worker
 uv sync
 ```
+
+The `templatize.sh` script prepares a Copier-ready copy inside the clone. Before
+running these commands, inspect that script and the clone's `_tasks.py` post-
+generation task: Copier's `--trust` option permits template code to execute.
+Change `project_name` to choose the generated package name, and change
+`./my-worker` to choose the destination directory.
 
 ### For Development
 

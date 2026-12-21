@@ -81,8 +81,7 @@ Pure async functions, session-first parameter, flush not commit.
 This template uses a **runnable-first** architecture:
 
 - **Main branch** contains runnable Python code (`worker_template/`)
-- **`copier` branch** contains the Copier template (auto-generated on release)
-- Template variables (`{{ project_slug }}`) are generated at release time via GitHub Actions
+- Prepare Copier files locally with `./scripts/templatize.sh .templatized`; see the [README template-generation instructions](README.md#as-a-template-via-copier)
 
 ```bash
 # Development happens directly on the template (use --directory flag, no cd needed)
@@ -100,12 +99,9 @@ uv --directory /path/to/worker-template run mypy .
 
 ### When to Use Copier
 
-**Use Copier for production instances only:**
+**Use Copier for production instances only.** Follow the [README template-generation instructions](README.md#as-a-template-via-copier) to create a project.
 
 ```bash
-# Creating a new production project from the template
-copier copy gh:mattwwarren/worker-template --vcs-ref copier ./my-worker
-
 # Updating an existing production instance with template changes
 cd /path/to/my-worker
 copier update
