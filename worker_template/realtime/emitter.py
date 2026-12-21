@@ -32,17 +32,22 @@ async def init_emitter(redis_url: str) -> None:
 
 
 async def close_emitter() -> None:
-    """Shut down the emitter and clean up resources."""
+    """Shut down the emitter, propagating any Redis client close error."""
     global _sio  # noqa: PLW0603
-    if _sio is not None:
-        mgr = _sio.manager
-        if hasattr(mgr, "disconnect"):
-            try:
-                await mgr.disconnect()
-            except Exception:
-                LOGGER.exception("realtime_emitter_close_error")
-        _sio = None
-        LOGGER.info("realtime_emitter_closed")
+    if _sio is None:
+        return
+
+    mgr = _sio.manager
+    _sio = None
+    try:
+        client = mgr.redis
+        if client is not None:
+            await client.aclose()
+    except Exception:
+        LOGGER.exception("realtime_emitter_close_error")
+        raise
+
+    LOGGER.info("realtime_emitter_closed")
 
 
 async def emit_task_event(tenant_id: UUID, event: str, data: BaseModel) -> None:
