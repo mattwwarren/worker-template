@@ -1,5 +1,6 @@
 """Pytest fixtures for worker template testing."""
 
+import hashlib
 import os
 
 # Set TASKIQ_ENV before any worker imports
@@ -46,19 +47,60 @@ def docker_compose_file() -> str:
 
 
 @pytest.fixture(scope="session")
-def docker_compose_project_name(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """Generate a consistent Docker project name shared across all xdist workers."""
-    root_tmp = tmp_path_factory.getbasetemp().parent
-    lock_file = root_tmp / "docker_project.lock"
-    name_file = root_tmp / "docker_project_name.txt"
+def docker_compose_project_name(testrun_uid: str) -> str:
+    """Generate a stable, run-unique Docker project name."""
+    return _docker_compose_project_name(testrun_uid)
+
+
+def _docker_compose_project_name(testrun_uid: str) -> str:
+    digest = hashlib.blake2s(testrun_uid.encode(), digest_size=16).hexdigest()
+    return f"pytest_worker_{digest}"
+
+
+@contextlib.contextmanager
+def _coordinated_services(
+    *,
+    root_tmp: Path,
+    project_name: str,
+    docker_compose_command: str,
+    docker_compose_file: str,
+    docker_setup: str | list[str],
+    docker_cleanup: str | list[str],
+) -> Generator[Services]:
+    """Share one Compose lifecycle among workers in a single pytest run."""
+    project_tmp = root_tmp / project_name
+    project_tmp.mkdir(parents=True, exist_ok=True)
+    lock_file = project_tmp / "docker_startup.lock"
+    ready_file = project_tmp / "docker_ready.txt"
+    refcount_file = project_tmp / "docker_refcount.txt"
+    docker_compose = DockerComposeExecutor(
+        docker_compose_command,
+        docker_compose_file,
+        project_name,
+    )
+
     with filelock.FileLock(lock_file):
-        if name_file.exists():
-            return name_file.read_text().strip()
-        project_name = f"pytest_{root_tmp.name}"
-        name_file.write_text(project_name)
-        return project_name
+        count = int(refcount_file.read_text()) if ready_file.exists() else 0
+        if not ready_file.exists() and docker_setup:
+            setup_commands = [docker_setup] if isinstance(docker_setup, str) else docker_setup
+            for command in setup_commands:
+                docker_compose.execute(command)
+        refcount_file.write_text(str(count + 1))
+        ready_file.write_text("ready")
+
+    try:
+        yield Services(docker_compose)
+    finally:
+        with filelock.FileLock(lock_file):
+            count = int(refcount_file.read_text()) - 1
+            refcount_file.write_text(str(count))
+            if count == 0:
+                if docker_cleanup:
+                    cleanup_commands = [docker_cleanup] if isinstance(docker_cleanup, str) else docker_cleanup
+                    for command in cleanup_commands:
+                        docker_compose.execute(command)
+                ready_file.unlink(missing_ok=True)
+                refcount_file.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="session")
@@ -67,45 +109,24 @@ def docker_services(
     docker_compose_command: str,
     docker_compose_file: str,
     docker_compose_project_name: str,
-    docker_setup: str,
-    docker_cleanup: str,
+    docker_setup: str | list[str],
+    docker_cleanup: str | list[str],
     tmp_path_factory: pytest.TempPathFactory,
+    worker_id: str,
 ) -> Generator[Services]:
     """Start Docker Compose services with xdist-safe coordination."""
-    docker_compose = DockerComposeExecutor(
-        docker_compose_command,
-        docker_compose_file,
-        docker_compose_project_name,
-    )
-    root_tmp = tmp_path_factory.getbasetemp().parent
-    lock_file = root_tmp / "docker_startup.lock"
-    ready_file = root_tmp / "docker_ready.txt"
-    refcount_file = root_tmp / "docker_refcount.txt"
-
-    with filelock.FileLock(lock_file):
-        count = int(refcount_file.read_text()) if refcount_file.exists() else 0
-        count += 1
-        refcount_file.write_text(str(count))
-        if not ready_file.exists():
-            if docker_setup:
-                setup_commands = [docker_setup] if isinstance(docker_setup, str) else docker_setup
-                for cmd in setup_commands:
-                    docker_compose.execute(cmd)
-            ready_file.write_text("ready")
-
-    yield Services(docker_compose)
-
-    with filelock.FileLock(lock_file):
-        count = int(refcount_file.read_text()) if refcount_file.exists() else 1
-        count -= 1
-        refcount_file.write_text(str(count))
-        if count == 0:
-            if docker_cleanup:
-                cleanup_commands = [docker_cleanup] if isinstance(docker_cleanup, str) else docker_cleanup
-                for cmd in cleanup_commands:
-                    docker_compose.execute(cmd)
-            ready_file.unlink(missing_ok=True)
-            refcount_file.unlink(missing_ok=True)
+    root_tmp = tmp_path_factory.getbasetemp()
+    if worker_id not in {"", "master"}:
+        root_tmp = root_tmp.parent
+    with _coordinated_services(
+        root_tmp=root_tmp,
+        project_name=docker_compose_project_name,
+        docker_compose_command=docker_compose_command,
+        docker_compose_file=docker_compose_file,
+        docker_setup=docker_setup,
+        docker_cleanup=docker_cleanup,
+    ) as services:
+        yield services
 
 
 def get_worker_database_name(worker_id: str) -> str:
