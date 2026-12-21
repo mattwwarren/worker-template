@@ -41,10 +41,13 @@ The **broker singleton** (`broker.py`) is the seam between them all:
 `AioPikaBroker` (RabbitMQ transport) with `RedisAsyncResultBackend` (Redis
 holds task results only — the queue itself is RabbitMQ).
 
-Worker startup (`@broker.on_event("startup")` in `worker.py`) validates
-config, creates the async DB engine/session maker onto TaskIQ state, and
-initializes the realtime emitter when `REDIS_URL` is set; shutdown disposes
-both. Task modules are imported in `worker.py` / `tasks/__init__.py` purely
+Worker startup (`@broker.on_event(TaskiqEvents.WORKER_STARTUP)` in
+`worker.py`) validates config and initializes the realtime emitter when
+`REDIS_URL` is set; shutdown (`WORKER_SHUTDOWN`) disposes the database engine
+and closes the emitter. Hooks must be keyed by `TaskiqEvents` — taskiq never
+fires string-keyed hooks in a worker process. There is one database engine per
+process: the configured, pooled module-level engine in `db/session.py`, which
+every task and middleware reaches through `db_session.async_session_maker`. Task modules are imported in `worker.py` / `tasks/__init__.py` purely
 for their `@broker.task` registration side effect — a task module that isn't
 imported there does not exist as far as the broker is concerned.
 
