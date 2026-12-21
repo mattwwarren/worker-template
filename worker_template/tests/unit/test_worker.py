@@ -16,8 +16,20 @@ from worker_template.realtime.contracts import TASK_STATUS_CHANGED, TaskStatusEv
 from worker_template.worker import on_shutdown, on_startup
 
 
+async def _run_startup(state: TaskiqState) -> None:
+    startup = on_startup(state)
+    assert startup is not None
+    await startup
+
+
+async def _run_shutdown(state: TaskiqState) -> None:
+    shutdown = on_shutdown(state)
+    assert shutdown is not None
+    await shutdown
+
+
 class TestHookRegistration:
-    def test_hooks_registered_for_worker_events(self):
+    def test_hooks_registered_for_worker_events(self) -> None:
         assert on_startup in broker.event_handlers[TaskiqEvents.WORKER_STARTUP]
         assert on_shutdown in broker.event_handlers[TaskiqEvents.WORKER_SHUTDOWN]
 
@@ -37,7 +49,7 @@ async def worker_process_broker() -> AsyncGenerator[None]:
 class TestWorkerProcessLifecycle:
     @pytest.mark.usefixtures("worker_process_broker")
     @patch("worker_template.worker.db_session")
-    async def test_startup_initialises_emitter_and_events_publish(self, mock_db_session):
+    async def test_startup_initialises_emitter_and_events_publish(self, mock_db_session: MagicMock) -> None:
         """Hooks fire on worker startup, so an emitted task event reaches Redis pub/sub."""
         mock_db_session.engine.dispose = AsyncMock()
         published: list[Any] = []
@@ -66,27 +78,27 @@ class TestWorkerProcessLifecycle:
 
 class TestOnStartup:
     @patch("worker_template.worker.init_emitter", new_callable=AsyncMock)
-    async def test_initialises_emitter_without_creating_an_engine(self, mock_init_emitter):
+    async def test_initialises_emitter_without_creating_an_engine(self, mock_init_emitter: AsyncMock) -> None:
         state = TaskiqState()
 
         with patch("worker_template.db.session.create_db_engine") as mock_create_engine:
-            await on_startup(state)
+            await _run_startup(state)
 
         mock_create_engine.assert_not_called()
         mock_init_emitter.assert_awaited_once_with(settings.redis_url)
 
     @patch("worker_template.worker.init_emitter", new_callable=AsyncMock)
-    async def test_skips_emitter_init_when_no_redis_url(self, mock_init_emitter):
+    async def test_skips_emitter_init_when_no_redis_url(self, mock_init_emitter: AsyncMock) -> None:
         fake_settings = MagicMock(redis_url="", validate_config=MagicMock(return_value=[]))
         state = TaskiqState()
 
         with patch("worker_template.worker.settings", fake_settings):
-            await on_startup(state)
+            await _run_startup(state)
 
         mock_init_emitter.assert_not_called()
 
     @patch("worker_template.worker.init_emitter", AsyncMock())
-    async def test_logs_config_warnings(self, caplog):
+    async def test_logs_config_warnings(self, caplog: pytest.LogCaptureFixture) -> None:
         prod_settings = Settings(
             environment="production",
             SQLALCHEMY_ECHO=True,
@@ -95,7 +107,7 @@ class TestOnStartup:
         state = TaskiqState()
 
         with patch("worker_template.worker.settings", prod_settings), caplog.at_level("WARNING"):
-            await on_startup(state)
+            await _run_startup(state)
 
         warning_records = [r for r in caplog.records if r.getMessage() == "config_warning"]
         assert len(warning_records) >= 2
@@ -104,10 +116,12 @@ class TestOnStartup:
 class TestOnShutdown:
     @patch("worker_template.worker.close_emitter", new_callable=AsyncMock)
     @patch("worker_template.worker.db_session")
-    async def test_disposes_configured_engine_and_closes_emitter(self, mock_db_session, mock_close_emitter):
+    async def test_disposes_configured_engine_and_closes_emitter(
+        self, mock_db_session: MagicMock, mock_close_emitter: AsyncMock
+    ) -> None:
         mock_db_session.engine.dispose = AsyncMock()
 
-        await on_shutdown(TaskiqState())
+        await _run_shutdown(TaskiqState())
 
         mock_db_session.engine.dispose.assert_awaited_once()
         mock_close_emitter.assert_awaited_once()

@@ -1,11 +1,13 @@
 """Integration tests for TaskExecution service."""
 
+from collections.abc import AsyncGenerator
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from taskiq import InMemoryBroker
 
 from worker_template.broker import broker
 from worker_template.middleware import register_middleware
@@ -47,10 +49,10 @@ async def _always_failing_task(raw_input: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.fixture
 async def retry_broker(
-    test_broker: Any,
+    test_broker: InMemoryBroker,
     session_maker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
-) -> Any:
+) -> AsyncGenerator[InMemoryBroker]:
     """Point StateTrackingMiddleware at the test DB and run retries synchronously."""
     monkeypatch.setattr(_SESSION_MAKER, session_maker)
     monkeypatch.setattr(f"{_STATE_TRACKING_SETTINGS}.task_retry_enabled", True)
@@ -66,7 +68,7 @@ async def retry_broker(
 
 
 @pytest.mark.integration
-async def test_create_task_execution(session: AsyncSession):
+async def test_create_task_execution(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -81,7 +83,7 @@ async def test_create_task_execution(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_get_task_execution(session: AsyncSession):
+async def test_get_task_execution(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -90,13 +92,14 @@ async def test_get_task_execution(session: AsyncSession):
     )
     await session.commit()
 
+    assert task.id is not None
     fetched = await get_task_execution(session, task.id, tenant_id=tenant_id)
     assert fetched is not None
     assert fetched.id == task.id
 
 
 @pytest.mark.integration
-async def test_get_task_execution_wrong_tenant(session: AsyncSession):
+async def test_get_task_execution_wrong_tenant(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -105,13 +108,14 @@ async def test_get_task_execution_wrong_tenant(session: AsyncSession):
     )
     await session.commit()
 
+    assert task.id is not None
     wrong_tenant = uuid4()
     fetched = await get_task_execution(session, task.id, tenant_id=wrong_tenant)
     assert fetched is None
 
 
 @pytest.mark.integration
-async def test_update_task_status(session: AsyncSession):
+async def test_update_task_status(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -120,6 +124,7 @@ async def test_update_task_status(session: AsyncSession):
     )
     await session.commit()
 
+    assert task.id is not None
     updated = await update_task_status(
         session,
         task.id,
@@ -133,7 +138,7 @@ async def test_update_task_status(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_update_task_completed(session: AsyncSession):
+async def test_update_task_completed(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -142,6 +147,7 @@ async def test_update_task_completed(session: AsyncSession):
     )
     await session.commit()
 
+    assert task.id is not None
     await update_task_status(session, task.id, TaskStatus.RUNNING)
     await session.commit()
 
@@ -159,7 +165,7 @@ async def test_update_task_completed(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_list_task_executions(session: AsyncSession):
+async def test_list_task_executions(session: AsyncSession) -> None:
     tenant_id = uuid4()
     for i in range(3):
         await create_task_execution(
@@ -174,12 +180,13 @@ async def test_list_task_executions(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_list_with_status_filter(session: AsyncSession):
+async def test_list_with_status_filter(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task1 = await create_task_execution(session, task_name="t1", tenant_id=tenant_id)
     await create_task_execution(session, task_name="t2", tenant_id=tenant_id)
     await session.commit()
 
+    assert task1.id is not None
     await update_task_status(session, task1.id, TaskStatus.RUNNING)
     await session.commit()
 
@@ -189,7 +196,7 @@ async def test_list_with_status_filter(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_get_child_tasks(session: AsyncSession):
+async def test_get_child_tasks(session: AsyncSession) -> None:
     tenant_id = uuid4()
     parent = await create_task_execution(
         session,
@@ -198,6 +205,7 @@ async def test_get_child_tasks(session: AsyncSession):
     )
     await session.commit()
 
+    assert parent.id is not None
     await create_task_execution(
         session,
         task_name="child1",
@@ -219,7 +227,7 @@ async def test_get_child_tasks(session: AsyncSession):
 
 
 @pytest.mark.integration
-async def test_retry_increments_count(session: AsyncSession):
+async def test_retry_increments_count(session: AsyncSession) -> None:
     tenant_id = uuid4()
     task = await create_task_execution(
         session,
@@ -229,6 +237,7 @@ async def test_retry_increments_count(session: AsyncSession):
     )
     await session.commit()
 
+    assert task.id is not None
     updated = await update_task_status(
         session,
         task.id,
@@ -245,7 +254,7 @@ async def test_retry_increments_count(session: AsyncSession):
 async def test_flaky_task_retries_until_success(
     session: AsyncSession,
     session_maker: async_sessionmaker[AsyncSession],
-    retry_broker: Any,
+    retry_broker: InMemoryBroker,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tenant_id = uuid4()
@@ -259,6 +268,7 @@ async def test_flaky_task_retries_until_success(
     )
     await session.commit()
 
+    assert task.id is not None
     attempt_key = str(uuid4())
     await _flaky_retry_task.kiq(
         raw_input={
@@ -280,7 +290,7 @@ async def test_flaky_task_retries_until_success(
 async def test_always_failing_task_exhausts_retries(
     session: AsyncSession,
     session_maker: async_sessionmaker[AsyncSession],
-    retry_broker: Any,
+    retry_broker: InMemoryBroker,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tenant_id = uuid4()
@@ -294,6 +304,7 @@ async def test_always_failing_task_exhausts_retries(
     )
     await session.commit()
 
+    assert task.id is not None
     await _always_failing_task.kiq(
         raw_input={
             "task_execution_id": str(task.id),
@@ -312,7 +323,7 @@ async def test_always_failing_task_exhausts_retries(
 async def test_shadowed_retry_remains_retrying_through_receiver(
     session: AsyncSession,
     session_maker: async_sessionmaker[AsyncSession],
-    retry_broker: Any,
+    retry_broker: InMemoryBroker,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tenant_id = uuid4()
@@ -328,6 +339,7 @@ async def test_shadowed_retry_remains_retrying_through_receiver(
     )
     await session.commit()
 
+    assert task.id is not None
     await _always_failing_task.kiq(
         raw_input={
             "task_execution_id": str(task.id),
@@ -366,6 +378,7 @@ async def test_dispatch_example_task_runs_pending_to_completed(
         output_format="pdf",
     )
 
+    assert dispatched.id is not None
     assert dispatched.status == TaskStatus.PENDING
 
     result = await kicked.wait_result()

@@ -3,12 +3,13 @@
 from uuid import uuid4
 
 import pytest
+from taskiq import InMemoryBroker
 
 from worker_template.tasks.contracts import ExampleTaskInput
 
 
 @pytest.mark.integration
-async def test_example_task_via_broker(test_broker):
+async def test_example_task_via_broker(test_broker: InMemoryBroker) -> None:
     """Test example task round-trip through InMemoryBroker."""
     from worker_template.tasks.example_task import example_task
 

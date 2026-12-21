@@ -11,7 +11,12 @@ from worker_template.middleware.logging_mw import LoggingMiddleware
 from worker_template.middleware.tenant import TenantMiddleware
 
 
-def make_message(task_id=None, task_name="test_task", kwargs=None, labels=None):
+def make_message(
+    task_id: str | None = None,
+    task_name: str = "test_task",
+    kwargs: dict[str, object] | None = None,
+    labels: dict[str, object] | None = None,
+) -> MagicMock:
     """Create a mock TaskIQ message."""
     msg = MagicMock()
     msg.task_id = task_id or str(uuid4())
@@ -21,7 +26,11 @@ def make_message(task_id=None, task_name="test_task", kwargs=None, labels=None):
     return msg
 
 
-def make_result(is_err=False, error=None, return_value=None):
+def make_result(
+    is_err: bool = False,
+    error: str | BaseException | None = None,
+    return_value: object | None = None,
+) -> MagicMock:
     """Create a mock TaskIQ result."""
     result = MagicMock()
     result.is_err = is_err
@@ -32,21 +41,21 @@ def make_result(is_err=False, error=None, return_value=None):
 
 class TestLoggingMiddleware:
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> LoggingMiddleware:
         return LoggingMiddleware()
 
-    async def test_pre_execute_sets_context(self, middleware):
+    async def test_pre_execute_sets_context(self, middleware: LoggingMiddleware) -> None:
         msg = make_message(task_id="abc-123", task_name="my_task")
         await middleware.pre_execute(msg)
         assert get_task_id() == "abc-123"
 
-    async def test_post_execute_success(self, middleware):
+    async def test_post_execute_success(self, middleware: LoggingMiddleware) -> None:
         msg = make_message()
         result = make_result(is_err=False)
         # Should not raise
         await middleware.post_execute(msg, result)
 
-    async def test_post_execute_error(self, middleware):
+    async def test_post_execute_error(self, middleware: LoggingMiddleware) -> None:
         msg = make_message()
         result = make_result(is_err=True, error="something failed")
         await middleware.post_execute(msg, result)
@@ -54,27 +63,27 @@ class TestLoggingMiddleware:
 
 class TestTenantMiddleware:
     @pytest.fixture
-    def middleware(self):
+    def middleware(self) -> TenantMiddleware:
         return TenantMiddleware()
 
-    async def test_extracts_tenant_from_raw_input(self, middleware):
+    async def test_extracts_tenant_from_raw_input(self, middleware: TenantMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(kwargs={"raw_input": {"tenant_id": str(tenant_id)}})
         await middleware.pre_execute(msg)
         assert get_ctx_tenant_id() == tenant_id
 
-    async def test_extracts_tenant_from_direct_kwarg(self, middleware):
+    async def test_extracts_tenant_from_direct_kwarg(self, middleware: TenantMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(kwargs={"tenant_id": str(tenant_id)})
         await middleware.pre_execute(msg)
         assert get_ctx_tenant_id() == tenant_id
 
-    async def test_no_tenant_id(self, middleware):
+    async def test_no_tenant_id(self, middleware: TenantMiddleware) -> None:
         msg = make_message(kwargs={})
         await middleware.pre_execute(msg)
         # Should not set tenant
 
-    async def test_post_execute_clears_tenant(self, middleware):
+    async def test_post_execute_clears_tenant(self, middleware: TenantMiddleware) -> None:
         tenant_id = uuid4()
         msg = make_message(kwargs={"tenant_id": str(tenant_id)})
         await middleware.pre_execute(msg)

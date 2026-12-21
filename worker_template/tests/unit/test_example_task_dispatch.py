@@ -1,7 +1,7 @@
 """Tests for dispatch_example_task: tracked row creation and keyword-form enqueue (mocked DB)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from worker_template.tasks.example_task import dispatch_example_task
 
@@ -11,7 +11,7 @@ _EXAMPLE_TASK = "worker_template.tasks.example_task.example_task"
 _TASK_NAME = "worker_template.tasks.example_task:example_task"
 
 
-def make_mock_session():
+def make_mock_session() -> tuple[AsyncMock, AsyncMock]:
     """Create a mock async session that supports async context manager."""
     mock_session = AsyncMock()
     mock_ctx = AsyncMock()
@@ -20,7 +20,7 @@ def make_mock_session():
     return mock_session, mock_ctx
 
 
-def make_task_execution_stub(tenant_id):
+def make_task_execution_stub(tenant_id: UUID) -> MagicMock:
     """Create a TaskExecution-like stub with id and tenant_id."""
     stub = MagicMock()
     stub.id = uuid4()
@@ -28,7 +28,7 @@ def make_task_execution_stub(tenant_id):
     return stub
 
 
-def make_example_task_mock():
+def make_example_task_mock() -> MagicMock:
     """Create a stand-in for the decorated example_task with task_name and an async kiq."""
     task = MagicMock()
     task.task_name = _TASK_NAME
@@ -37,7 +37,7 @@ def make_example_task_mock():
 
 
 class TestDispatchExampleTask:
-    async def test_dispatch_creates_pending_row_and_kiqs_by_keyword(self):
+    async def test_dispatch_creates_pending_row_and_kiqs_by_keyword(self) -> None:
         tenant_id = uuid4()
         stub = make_task_execution_stub(tenant_id)
         mock_session, mock_ctx = make_mock_session()
@@ -70,7 +70,7 @@ class TestDispatchExampleTask:
         assert row is stub
         assert kicked is mock_task.kiq.return_value
 
-    async def test_dispatch_commits_before_kiq(self):
+    async def test_dispatch_commits_before_kiq(self) -> None:
         tenant_id = uuid4()
         stub = make_task_execution_stub(tenant_id)
         mock_session, mock_ctx = make_mock_session()
