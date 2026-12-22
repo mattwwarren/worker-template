@@ -116,7 +116,7 @@ jobs:
           }
           cleanup() {
             rm -f -- "${preview_output}/.active-sync-marker" "${default_output}/.active-sync-marker"
-            exec 9<&- 2>/dev/null || true
+            exec 9<&- || true
           }
           trap cleanup EXIT
           run_while_other_output_is_locked "${default_output}" "${preview_output}" preview .active-sync-marker
@@ -141,8 +141,8 @@ jobs:
               wait "${holder}" 2>/dev/null || true
               holder=""
             fi
-            exec 7<&- 2>/dev/null || true
-            exec 8<&- 2>/dev/null || true
+            exec 7<&- || true
+            exec 8<&- || true
           }
           cleanup() {
             finish_holder
