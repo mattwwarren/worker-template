@@ -30,3 +30,9 @@ repos:
         types: [python]
         pass_filenames: false
         args: ["worker_template"]
+      - id: ty
+        name: ty
+        entry: uv run ty check
+        language: system
+        types: [python]
+        pass_filenames: false

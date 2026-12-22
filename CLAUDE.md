@@ -10,7 +10,7 @@ Claude Code configuration for TaskIQ async worker development.
 - **Database**: PostgreSQL with SQLAlchemy/SQLModel (async)
 - **Health Server**: FastAPI (lightweight, port 8080)
 - **Testing**: pytest, pytest-asyncio
-- **Linting**: ruff, mypy
+- **Linting and type checking**: ruff, mypy, ty
 - **Container**: Docker, Kubernetes
 
 ## Project Structure
@@ -89,7 +89,21 @@ uv --directory /path/to/worker-template sync
 uv --directory /path/to/worker-template run pytest
 uv --directory /path/to/worker-template run ruff check .
 uv --directory /path/to/worker-template run mypy .
+uv --directory /path/to/worker-template run ty check
 ```
+
+### Automated quality gates
+
+- Local all-files hooks: `uv run pre-commit run --all-files`. Hooks run
+  `uv run ruff check --fix worker_template`, `uv run ruff format worker_template`,
+  `uv run mypy worker_template`, and `uv run ty check`.
+- CI lint: `uv run ruff check .` and `uv run ruff format --check .`.
+- CI type checks: `uv run mypy worker_template` and `uv run ty check`.
+- CI unit and integration jobs run pytest separately and combine coverage with
+  a 90% minimum.
+
+`ty check` covers maintained code and tests, excluding generated migrations in
+`alembic/versions` as configured in `pyproject.toml`.
 
 **Key benefits:**
 - No Copier generation step for development iteration
@@ -134,7 +148,7 @@ uv run pytest
 ### Code Quality
 
 - **Zero linter violations** - `ruff check` must pass
-- **Zero type errors** - `mypy` must pass
+- **Zero type errors** - `mypy` and `ty` must pass
 - **100% test pass rate** - All tests must pass
 - **No shortcuts** - Fix root causes, no suppressions
 
@@ -185,7 +199,7 @@ uv run pytest
 2. Create task implementation in `worker_template/tasks/`
 3. Register task in `worker_template/tasks/__init__.py`
 4. Write tests in `worker_template/tests/`
-5. Run: `uv run pytest && uv run ruff check . && uv run mypy .`
+5. Run: `uv run pytest && uv run ruff check . && uv run mypy . && uv run ty check`
 
 ### Debug a Task
 

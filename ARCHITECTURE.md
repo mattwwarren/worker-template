@@ -259,14 +259,14 @@ guard that keeps the worker's copies in sync.
   instance infrastructure is managed at workspace level.
 - CI (`ci.yml`) runs on every PR to `main` and every push to `main`:
   Pre-commit checks, Lint (`ruff check` + `ruff format --check`), Type Check
-  (`mypy worker_template`), Unit Tests, Integration Tests (real Postgres via
-  `pytest-docker`), and a Coverage Check that combines both suites' coverage
-  and enforces `--fail-under=90`. `validate-template.yml` templatizes the
-  candidate merge checkout, then generates a fresh project via Copier for each
-  `enable_scheduler` answer set. Both variants run generated-project
-  pre-commit, Ruff lint/format, whole-tree and package mypy, unit and integration
-  tests with combined 90% coverage, then build and boot the production worker
-  image. Its migrations must reach the sole Alembic head; the HTTP health
+  (`mypy worker_template` + `ty check`), Unit Tests, Integration Tests (real
+  Postgres via `pytest-docker`), and a Coverage Check that combines both suites'
+  coverage and enforces `--fail-under=90`. `validate-template.yml` templatizes
+  the candidate merge checkout, then generates a fresh project via Copier for
+  each `enable_scheduler` answer set. Both variants run generated-project
+  pre-commit, Ruff lint/format, whole-tree and package mypy, `ty check`, unit
+  and integration tests with combined 90% coverage, then build and boot
+  the production worker image. Its migrations must reach the sole Alembic head; the HTTP health
   endpoint and RabbitMQ consumer must be live. This runs on every PR and weekly
   (Monday at 06:17 UTC) — see the generated-output drift principle (§7 P4).
   Docker Engine with Compose v2, `uv`, and Copier are required for local
@@ -395,9 +395,9 @@ path at ten different line lengths.
 
 `scripts/templatize.sh` omits the source `uv.lock`, so generated projects
 resolve dependencies fresh. Its `cap_dependency` function bounds Ruff to
-`<0.17` and mypy to `<2.4` in the generated `pyproject.toml` dev group. These
-ongoing gate-tool bounds are separate from P3's temporary root-level migration
-holdbacks, and do not need an expiry ticket.
+`<0.17` and mypy to `<2.4` in the generated `pyproject.toml` dev group; ty is
+pinned to `0.0.84`. These ongoing gate-tool bounds are separate from P3's
+temporary root-level migration holdbacks, and do not need an expiry ticket.
 
 Review each tool's lower and upper bounds together during upgrades, and run
 both scheduler variants through `validate-template.yml`. The weekly run

@@ -281,8 +281,9 @@ class StateTrackingMiddleware(TaskiqMiddleware):
             status_msg = attempt.status_message or status_msg
         elif should_retry:
             if retry_allowed:
+                assert task is not None
                 status = TaskStatus.RETRYING
-                status_msg = f"Retrying ({task.retry_count + 1}/{task.max_retries})"  # type: ignore[union-attr]
+                status_msg = f"Retrying ({task.retry_count + 1}/{task.max_retries})"
             elif retry_shadowed:
                 status = TaskStatus.RETRYING
                 status_msg = "Retry shadowed (automatic retry disabled)"
@@ -320,11 +321,12 @@ class StateTrackingMiddleware(TaskiqMiddleware):
         attempt.status_message = decision.status_msg
 
         if decision.should_retry and not decision.retry_allowed:
+            assert task is not None
             dispatch_result = TaskDispatchResult.SHADOWED if decision.retry_shadowed else TaskDispatchResult.BLOCKED
             await record_task_attempt(
                 ctx.session,
                 task_execution_id=ctx.task_execution_id,
-                tenant_id=task.tenant_id,  # type: ignore[union-attr]
+                tenant_id=task.tenant_id,
                 attempt_number=decision.attempt_number,
                 status_before=decision.status_before,
                 status_after=decision.status,
@@ -332,11 +334,12 @@ class StateTrackingMiddleware(TaskiqMiddleware):
                 dispatch_result=dispatch_result,
             )
         elif decision.retry_allowed:
+            assert task is not None
             attempt.attempt_number = decision.attempt_number
             await record_task_attempt(
                 ctx.session,
                 task_execution_id=ctx.task_execution_id,
-                tenant_id=task.tenant_id,  # type: ignore[union-attr]
+                tenant_id=task.tenant_id,
                 attempt_number=decision.attempt_number,
                 status_before=decision.status_before,
                 status_after=TaskStatus.RETRYING,
@@ -347,6 +350,7 @@ class StateTrackingMiddleware(TaskiqMiddleware):
     async def _dispatch_retry(self, ctx: _ErrorContext, decision: _RetryDecision) -> tuple[TaskStatus, str]:
         """Requeue the message and record the outcome. Returns the final (status, message)."""
         task = ctx.task
+        assert task is not None
         requeued = await self._requeue(ctx.message)
         if requeued:
             marked = await mark_task_attempt_dispatched(
@@ -374,7 +378,7 @@ class StateTrackingMiddleware(TaskiqMiddleware):
         await record_task_attempt(
             ctx.session,
             task_execution_id=ctx.task_execution_id,
-            tenant_id=task.tenant_id,  # type: ignore[union-attr]
+            tenant_id=task.tenant_id,
             attempt_number=decision.attempt_number,
             status_before=TaskStatus.RETRYING,
             status_after=status,

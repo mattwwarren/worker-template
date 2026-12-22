@@ -1,5 +1,7 @@
 """Tests for db.retry: retry_on_connection_error decorator."""
 
+from typing import assert_type
+
 import pytest
 from sqlalchemy.exc import OperationalError
 
@@ -29,6 +31,23 @@ class TestDefaultConstants:
 
 
 class TestDbRetryDecorator:
+    async def test_preserves_positional_and_keyword_only_signatures(self) -> None:
+        @db_retry
+        async def default_decorated(value: int, *, suffix: str) -> str:
+            return f"{value}:{suffix}"
+
+        @create_db_retry(min_wait=0, max_wait=0, wait_multiplier=0)
+        async def configured_decorated(value: str, *, enabled: bool) -> int:
+            return len(value) + int(enabled)
+
+        default_result = await default_decorated(7, suffix="default")
+        configured_result = await configured_decorated("configured", enabled=True)
+
+        assert_type(default_result, str)
+        assert_type(configured_result, int)
+        assert default_result == "7:default"
+        assert configured_result == len("configured") + 1
+
     async def test_no_retry_on_success(self) -> None:
         call_count = 0
 
