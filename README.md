@@ -58,9 +58,16 @@ path, then update from the project root:
 git -C /path/to/worker-template pull --ff-only
 /path/to/worker-template/scripts/templatize.sh /path/to/worker-template/.templatized
 copier update --trust --defaults --vcs-ref=HEAD
-git add .copier-answers.yml
-git commit -m "Update Copier answers"
+git status
+git diff
+# Resolve any conflict markers or *.rej files before committing.
+git add -A
+git commit -m "Update from template"
 ```
+
+Commit every file the update changed, not only `.copier-answers.yml`: the
+recorded revision must match the committed files, and the next update refuses a
+dirty project.
 
 ### For Development
 

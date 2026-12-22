@@ -105,6 +105,8 @@ uv --directory /path/to/worker-template run mypy .
 # Updating an existing production instance with template changes
 cd /path/to/my-worker
 copier update --trust --defaults --vcs-ref=HEAD
+git diff   # resolve any conflict markers or *.rej files
+git add -A && git commit -m "Update from template"
 ```
 
 **Do NOT use Copier for:**
