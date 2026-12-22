@@ -81,13 +81,15 @@ jobs:
           for output in "${default_output}" "${preview_output}"; do
             test -z "$(git -C "${output}" status --porcelain --untracked-files=all)"
             test "$(git -C "${output}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
-            if git -C "${output}" ls-tree -r --name-only HEAD | rg -q '^(\.templatized|preview)(/|$)'; then
+            listing="$(git -C "${output}" ls-tree -r --name-only HEAD)"
+            if grep -Eq '^(\.templatized|preview)(/|$)' <<<"${listing}"; then
               echo "staging output contains another staging path: ${output}" >&2
               exit 1
             fi
             test ! -e "${output}/.templatized"
             test ! -e "${output}/preview"
-            if find "${output}" -mindepth 1 -type d -name '*.templatize.lock' -print -quit | rg -q .; then
+            stray_lock="$(find "${output}" -mindepth 1 -type d -name '*.templatize.lock' -print -quit)"
+            if [[ -n "${stray_lock}" ]]; then
               echo "staging lock directory copied into ${output}" >&2
               exit 1
             fi
@@ -190,8 +192,8 @@ jobs:
               rc=$?
             fi
             test "${rc}" -eq 75 || { printf '%s\n' "${text}" >&2; echo "expected contention exit 75, got ${rc}" >&2; return 1; }
-            printf '%s\n' "${text}" | rg -F 'BUSY:'
-            printf '%s\n' "${text}" | rg -F "requested output ${expected_output}"
+            grep -F 'BUSY:' <<<"${text}"
+            grep -F "requested output ${expected_output}" <<<"${text}"
           }
 
           # Parent output wins first; its exclusive directory lock blocks a child.
@@ -226,7 +228,7 @@ jobs:
             echo "managed parent unexpectedly allowed nested child" >&2
             exit 1
           fi
-          printf '%s\n' "${text}" | rg -F 'managed staging repository'
+          grep -F 'managed staging repository' <<<"${text}"
           test ! -e "${child}"
           test ! -e "${child}.templatize.lock"
           test "$(git -C "${parent}" rev-parse HEAD)" = "${parent_head}"
@@ -281,7 +283,7 @@ jobs:
             echo "nonempty unversioned parent unexpectedly accepted" >&2
             exit 1
           fi
-          printf '%s\n' "${text}" | rg -F 'nonempty unversioned output'
+          grep -F 'nonempty unversioned output' <<<"${text}"
           test ! -e "${parent}/.git"
           test "$(git -C "${child}" rev-parse HEAD)" = "${child_head}"
           test "$(git -C "${child}" rev-parse 'HEAD^{tree}')" = "${child_tree}"
@@ -332,12 +334,12 @@ jobs:
             echo "managed parent with nested repository unexpectedly refreshed" >&2
             exit 1
           fi
-          printf '%s\n' "${text}" | rg -e 'nested Git metadata|reserved staging lock directory'
+          grep -E 'nested Git metadata|reserved staging lock directory' <<<"${text}"
           if text="$(timeout 45 "${script}" "${child}" 2>&1)"; then
             echo "nested child under managed parent unexpectedly refreshed" >&2
             exit 1
           fi
-          printf '%s\n' "${text}" | rg -F 'managed staging repository'
+          grep -F 'managed staging repository' <<<"${text}"
           test "$(git -C "${parent}" rev-parse HEAD)" = "${parent_head}"
           test "$(git -C "${parent}" rev-parse 'HEAD^{tree}')" = "${parent_tree}"
           test "$(git -C "${parent}" show-ref)" = "${parent_refs}"
@@ -367,7 +369,7 @@ jobs:
             echo "unrelated Git repository unexpectedly accepted" >&2
             exit 1
           fi
-          printf '%s\n' "${text}" | rg -F 'refusing unrelated Git repository'
+          grep -F 'refusing unrelated Git repository' <<<"${text}"
           test "$(git -C "${unrelated}" rev-parse HEAD)" = "${unrelated_head}"
           test "$(git -C "${unrelated}" rev-parse 'HEAD^{tree}')" = "${unrelated_tree}"
           test "$(git -C "${unrelated}" show-ref)" = "${unrelated_refs}"
@@ -381,7 +383,8 @@ jobs:
           nested_output="${source_clone}/ordinary/custom/nested"
           "${source_clone}/scripts/templatize.sh" "${nested_output}"
           test "$(git -C "${nested_output}" show HEAD:untracked-template-input.txt)" = 'untracked input preserved'
-          if git -C "${nested_output}" ls-tree -r --name-only HEAD | rg -q '^ordinary/custom/nested(/|$)|\.templatize\.lock'; then
+          nested_listing="$(git -C "${nested_output}" ls-tree -r --name-only HEAD)"
+          if grep -Eq '^ordinary/custom/nested(/|$)|\.templatize\.lock' <<<"${nested_listing}"; then
             echo "nested output or sibling lock was copied into its own snapshot" >&2
             exit 1
           fi
@@ -563,8 +566,8 @@ jobs:
             contention_rc=$?
           fi
           test "${contention_rc}" -eq 75
-          printf '%s\n' "${contention}" | rg -F 'BUSY:'
-          printf '%s\n' "${contention}" | rg -F "requested output ${stage}"
+          grep -F 'BUSY:' <<<"${contention}"
+          grep -F "requested output ${stage}" <<<"${contention}"
           test "$(git -C "${stage}" rev-parse HEAD)" = "${stage_head}"
           test "$(git -C "${stage}" rev-parse 'HEAD^{tree}')" = "${stage_tree}"
           test "$(git -C "${stage}" show-ref)" = "${refs_before}"
@@ -586,7 +589,7 @@ jobs:
             absent_rc=$?
           fi
           test "${absent_rc}" -eq 75
-          printf '%s\n' "${absent_contention}" | rg -F "requested output ${absent_output}"
+          grep -F "requested output ${absent_output}" <<<"${absent_contention}"
           test ! -e "${absent_output}"
           test "$(stat -Lc '%d:%i' "${absent_output}.templatize.lock")" = "${absent_lock_identity}"
           test -z "$(find "${absent_output}.templatize.lock" -mindepth 1 -print -quit)"
@@ -597,7 +600,11 @@ jobs:
           test "$(git -C "${stage}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
           git -C "${stage}" merge-base --is-ancestor v0.1.0 HEAD
           test "$(git -C "${stage}" rev-parse 'v0.1.0^{commit}')" = "${tag_commit}"
-          ! grep -Fq "${marker}" "${stage}/README.md"
+          # `! grep` is exempt from errexit, so it could never fail this step.
+          if grep -Fq "${marker}" "${stage}/README.md"; then
+            echo "tagged baseline marker survived in ${stage}/README.md" >&2
+            exit 1
+          fi
           test -z "$(git -C "${stage}" status --porcelain --untracked-files=all)"
           test "$(git -C "${preview}" rev-parse HEAD)" = "${preview_head}"
           test "$(git -C "${preview}" rev-parse 'HEAD^{tree}')" = "${preview_tree}"
@@ -639,13 +646,23 @@ jobs:
           head = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
           assert resolved == head, (after["_commit"], resolved, head)
           PY
-          ! grep -Fq "${marker}" "${tagged_project}/README.md"
-          test -z "$(git -C "${tagged_project}" ls-files -u)"
-          if rg -n --hidden --glob '!.git/**' '^(<<<<<<< |=======$|>>>>>>> )' "${tagged_project}"; then
-            echo "merge conflict marker found after Copier update" >&2
+          # `! grep` is exempt from errexit, so it could never fail this step.
+          if grep -Fq "${marker}" "${tagged_project}/README.md"; then
+            echo "tagged baseline marker survived in ${tagged_project}/README.md" >&2
             exit 1
           fi
-          if find "${tagged_project}" -type f -name '*.rej' -print -quit | rg -q .; then
+          test -z "$(git -C "${tagged_project}" ls-files -u)"
+          conflict_rc=0
+          grep -rEn --exclude-dir=.git '^(<<<<<<< |=======$|>>>>>>> )' "${tagged_project}" || conflict_rc=$?
+          if [[ "${conflict_rc}" -eq 0 ]]; then
+            echo "merge conflict marker found after Copier update" >&2
+            exit 1
+          elif [[ "${conflict_rc}" -ne 1 ]]; then
+            echo "conflict marker scan failed with status ${conflict_rc}" >&2
+            exit 1
+          fi
+          reject_file="$(find "${tagged_project}" -type f -name '*.rej' -print -quit)"
+          if [[ -n "${reject_file}" ]]; then
             echo "reject file found after Copier update" >&2
             exit 1
           fi
