@@ -606,9 +606,15 @@ for script in "${OUTPUT_DIR}"/scripts/*.sh; do
 done
 
 # Strip source-only sections from staged root Markdown before slug substitution.
+# Buffer blank lines so a removed final block cannot leave trailing blank lines;
+# awk's print gives non-empty output exactly one terminal newline.
 strip_template_only_sections() {
     local file="$1" temporary_file="${1}.tmp"
     if ! awk '
+        !in_section && $0 == "" {
+            pending_blank_lines++
+            next
+        }
         $0 == "<!-- template-only:start -->" {
             if (in_section) {
                 print "nested template-only:start marker" > "/dev/stderr"
@@ -627,13 +633,23 @@ strip_template_only_sections() {
             }
             next
         }
-        !in_section { print }
+        !in_section {
+            while (pending_blank_lines > 0) {
+                print ""
+                pending_blank_lines--
+            }
+            print
+            has_output = 1
+        }
         END {
             if (in_section) {
                 print "template-only:start without end marker" > "/dev/stderr"
                 failed = 1
             }
-            if (failed) exit 1
+            if (failed) {
+                exit 1
+            }
+            if (!has_output) print ""
         }
     ' "$file" > "$temporary_file"; then
         rm -f "$temporary_file"
