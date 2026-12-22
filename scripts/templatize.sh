@@ -104,6 +104,20 @@ rsync -a "${RSYNC_EXCLUDES[@]}" "${PROJECT_ROOT}/" "${OUTPUT_DIR}/"
 
 echo "  Copied $(find "${OUTPUT_DIR}" -type f | wc -l) files"
 
+# Staging and cw session ignores belong only to the source checkout.
+if [[ -f "${OUTPUT_DIR}/.gitignore" ]]; then
+    sed -i \
+        -e '/^# Template output$/d' \
+        -e '/^\.templatized\/$/d' \
+        -e '/^# cw session artifacts$/d' \
+        -e '/^\.claude\/cw-context\.json\*$/d' \
+        -e '/^\.claude\/review-verdict\.\*$/d' \
+        "${OUTPUT_DIR}/.gitignore"
+fi
+if [[ -f "${OUTPUT_DIR}/.dockerignore" ]]; then
+    sed -i '/^\.templatized$/d' "${OUTPUT_DIR}/.dockerignore"
+fi
+
 # Template variable - the target directory name with Jinja2 syntax
 # Use hex codes in sed pattern to avoid brace interpretation issues
 TEMPLATE_VAR='{{ project_slug }}'
@@ -145,24 +159,29 @@ if [[ -f "${OUTPUT_DIR}/pyproject.toml" ]]; then
     # [project].name uses the hyphenated distribution name; hatchling derives the
     # package dir from it, so it must follow the renamed package or `uv sync` fails.
     sed -i "s/^name = \"worker-template\"$/name = \"${SED_REPLACEMENT}\"/" "${OUTPUT_DIR}/pyproject.toml"
+    sed -i 's/^description = "A TaskIQ async worker service template"$/description = {{ description | tojson }}/' "${OUTPUT_DIR}/pyproject.toml"
+    if ! grep -Fqx 'description = {{ description | tojson }}' "${OUTPUT_DIR}/pyproject.toml"; then
+        echo -e "${RED}ERROR: could not make generated pyproject.toml description use the Copier answer${NC}"
+        exit 1
+    fi
     echo "  Updated: pyproject.toml"
 
     # Generated projects resolve dependencies fresh because the source uv.lock is
     # excluded above. Keep Ruff and mypy within verified minor ranges in the
-    # generated dev group; weekly template validation checks both variants for
-    # drift. See ARCHITECTURE.md §7 P6.
+    # generated dev group so fresh installs use gate versions checked against
+    # both scheduler configurations.
     cap_dependency() {
         local pkg="$1" ceiling="$2" reason="$3"
         local file="${OUTPUT_DIR}/pyproject.toml"
-        sed -i -E "s|^( *)\"${pkg}(>=[^\",]*)\",$|\1# Why: ${reason} See ARCHITECTURE.md §7 P6\n\1\"${pkg}\2,${ceiling}\",|" "$file"
+        sed -i -E "s|^( *)\"${pkg}(>=[^\",]*)\",$|\1# Why: ${reason}\n\1\"${pkg}\2,${ceiling}\",|" "$file"
         if ! grep -qE "^ *\"${pkg}>=[^\",]*,${ceiling}\",$" "$file"; then
             echo -e "${RED}ERROR: could not add ${pkg}${ceiling} ceiling to generated pyproject.toml${NC}"
             exit 1
         fi
         echo "  Capped: ${pkg}${ceiling}"
     }
-    cap_dependency "ruff" "<0.17" "Ruff minor upgrades can add lint rules; validate them before adoption."
-    cap_dependency "mypy" "<2.4" "gate tooling capped at the minor version the template is verified against."
+    cap_dependency "ruff" "<0.17" "Ruff minor upgrades can add lint rules; validate both generated variants before adoption."
+    cap_dependency "mypy" "<2.4" "Mypy minor upgrades can change diagnostics; validate both generated variants before adoption."
 fi
 
 # alembic.ini - no changes needed (doesn't reference worker_template)
@@ -279,9 +298,50 @@ for script in "${OUTPUT_DIR}"/scripts/*.sh; do
     fi
 done
 
+# Strip source-only sections from staged root Markdown before slug substitution.
+strip_template_only_sections() {
+    local file="$1" temporary_file="${1}.tmp"
+    if ! awk '
+        $0 == "<!-- template-only:start -->" {
+            if (in_section) {
+                print "nested template-only:start marker" > "/dev/stderr"
+                failed = 1
+            } else {
+                in_section = 1
+            }
+            next
+        }
+        $0 == "<!-- template-only:end -->" {
+            if (!in_section) {
+                print "template-only:end without start marker" > "/dev/stderr"
+                failed = 1
+            } else {
+                in_section = 0
+            }
+            next
+        }
+        !in_section { print }
+        END {
+            if (in_section) {
+                print "template-only:start without end marker" > "/dev/stderr"
+                failed = 1
+            }
+            if (failed) exit 1
+        }
+    ' "$file" > "$temporary_file"; then
+        rm -f "$temporary_file"
+        echo -e "${RED}ERROR: invalid template-only markers in ${file}${NC}"
+        exit 1
+    fi
+    mv "$temporary_file" "$file"
+}
+
 # Markdown documentation files at project root
 MD_COUNT=0
 for mdfile in "${OUTPUT_DIR}"/*.md; do
+    if [[ -f "$mdfile" ]]; then
+        strip_template_only_sections "$mdfile"
+    fi
     if [[ -f "$mdfile" ]] && grep -q "worker_template" "$mdfile" 2>/dev/null; then
         sed -i "s/worker_template/${SED_REPLACEMENT}/g" "$mdfile"
         ((MD_COUNT++)) || true
@@ -316,6 +376,7 @@ fi
 
 # dotenv.example - environment variable defaults
 if [[ -f "${OUTPUT_DIR}/dotenv.example" ]]; then
+    sed -i '1s/^# Worker Template Configuration$/# Worker Configuration/' "${OUTPUT_DIR}/dotenv.example"
     if grep -q "worker_template" "${OUTPUT_DIR}/dotenv.example" 2>/dev/null; then
         sed -i "s/worker_template/${SED_REPLACEMENT}/g" "${OUTPUT_DIR}/dotenv.example"
         echo "  Updated: dotenv.example"

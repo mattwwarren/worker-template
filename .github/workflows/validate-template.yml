@@ -40,8 +40,10 @@ jobs:
         include:
           - name: default
             data_args: ""
+            expected_description: "A TaskIQ async worker service"
           - name: no-scheduler
-            data_args: "--data enable_scheduler=false"
+            data_args: '--data enable_scheduler=false --data description="Queue processing worker"'
+            expected_description: "Queue processing worker"
 
     name: Validate (${{ matrix.name }})
 
@@ -69,6 +71,160 @@ jobs:
             --defaults --trust \
             --data project_name="Test Project" \
             ${{ matrix.data_args }}
+
+      - name: Check generated project output
+        run: |
+          set -euo pipefail
+          cd /tmp/test-project
+
+          path_list="$(mktemp)"
+          file_list="$(mktemp)"
+          trap 'rm -f "$path_list" "$file_list"' EXIT
+
+          if ! find . \
+            -type d \( -name .venv -o -name .git -o -name .ruff_cache -o -name .mypy_cache -o -name .pytest_cache -o -name __pycache__ -o -name .cache -o -name cache -o -name caches \) -prune -o \
+            -print0 > "$path_list"; then
+            echo "::error::could not scan generated paths"
+            exit 1
+          fi
+
+          while IFS= read -r -d '' path; do
+            relative_path="${path#./}"
+            basename="${relative_path##*/}"
+            lowercase_basename="$(printf '%s' "$basename" | tr '[:upper:]' '[:lower:]')"
+            case "$relative_path" in
+              copier.yaml|copier.yml|.copierignore|_tasks.py|scripts/templatize.sh|.claude/project-config.yaml|.claude/commands/ship-it.md|.claude/cw-context.json*|.claude/review-verdict.*|.cw|.cw/*|.templatized|.templatized/*|REMEDIATION-STATUS.md|.github/workflows/validate-template.yml|.github/workflows/validate-template.yaml|.github/workflows/publish-template.yml|.github/workflows/publish-template.yaml)
+                echo "::error file=${relative_path}::forbidden generated path"
+                exit 1
+                ;;
+            esac
+            case "$lowercase_basename" in
+              template-testing.md|branch-protection.md)
+                echo "::error file=${relative_path}::forbidden generated maintenance document"
+                exit 1
+                ;;
+            esac
+          done < "$path_list"
+
+          if ! find . \
+            -type d \( -name .venv -o -name .git -o -name .ruff_cache -o -name .mypy_cache -o -name .pytest_cache -o -name __pycache__ -o -name .cache -o -name cache -o -name caches \) -prune -o \
+            -type f -print0 > "$file_list"; then
+            echo "::error::could not scan generated text"
+            exit 1
+          fi
+
+          forbidden_strings=(
+            "validate-template.yml"
+            "publish-template.yml"
+            "templatize.sh"
+            ".templatized"
+            "copier.yaml"
+            "_tasks.py"
+            "Template variables ("
+            "Copier variables ("
+            "As a Template (via Copier)"
+            "Runnable-First Architecture"
+            "Testing Template Generation"
+            "The template model"
+            "Generated-output drift"
+            "Generated gate tooling"
+            "branch protection"
+            "7 required status checks"
+            "/ship-it"
+            "template-only:"
+          )
+          while IFS= read -r -d '' path; do
+            for forbidden in "${forbidden_strings[@]}"; do
+              if matches="$(grep -nF -I -- "$forbidden" "$path")"; then
+                while IFS= read -r match; do
+                  echo "::error file=${path#./}::forbidden text '$forbidden': $match"
+                done <<< "$matches"
+                exit 1
+              else
+                grep_status=$?
+                if (( grep_status > 1 )); then
+                  echo "::error file=${path#./}::text scan failed with grep status $grep_status"
+                  exit 1
+                fi
+              fi
+            done
+          done < "$file_list"
+
+          expected_description='${{ matrix.expected_description }}'
+          actual_description="$(grep -n '^description = ' pyproject.toml || true)"
+          if ! grep -Fqx -- "description = \"$expected_description\"" pyproject.toml; then
+            echo "::error file=pyproject.toml::expected description '$expected_description'; observed ${actual_description:-<none>}"
+            exit 1
+          fi
+
+          required_paths=(
+            .github/workflows/ci.yml
+            .pre-commit-config.yaml
+            tests/docker-compose.yml
+            devspace.yaml
+            k8s/postgres-statefulset.yaml
+            k8s/postgres-service.yaml
+            k8s/rabbitmq-deployment.yaml
+            k8s/rabbitmq-service.yaml
+            k8s/redis-deployment.yaml
+            k8s/redis-service.yaml
+            dotenv.example
+            README.md
+            CLAUDE.md
+            ARCHITECTURE.md
+          )
+          for required_path in "${required_paths[@]}"; do
+            if [[ ! -f "$required_path" ]]; then
+              echo "::error file=${required_path}::required project file is missing"
+              exit 1
+            fi
+          done
+
+          for executable in scripts/start.sh scripts/k3d-up.sh scripts/k3d-down.sh; do
+            if [[ ! -x "$executable" ]]; then
+              echo "::error file=${executable}::required project script is missing or not executable"
+              exit 1
+            fi
+          done
+
+          if ! cmp -s dotenv.example .env; then
+            echo "::error file=.env::.env does not match dotenv.example"
+            exit 1
+          fi
+          if ! grep -Fqx '# Worker Configuration' dotenv.example; then
+            echo "::error file=dotenv.example::generated project header is missing"
+            exit 1
+          fi
+          action_prefix='$'
+          action_prefix+='{{'
+          if ! grep -Fq 'run: uv run mypy test_project' .github/workflows/ci.yml || \
+             ! grep -Fq -- "${action_prefix} runner.os }}" .github/workflows/ci.yml || \
+             ! grep -Fq -- "${action_prefix} hashFiles('pyproject.toml', 'uv.lock') }}" .github/workflows/ci.yml; then
+            echo "::error file=.github/workflows/ci.yml::project mypy command or Actions expressions are missing"
+            exit 1
+          fi
+          if ! grep -Fq 'TASKIQ_ENV=test uv run pytest' README.md || \
+             ! grep -Fq 'test_project/tasks/contracts.py' CLAUDE.md || \
+             ! grep -Fq '## Process model' ARCHITECTURE.md || \
+             ! grep -Fq '## Task lifecycle and the middleware pipeline' ARCHITECTURE.md || \
+             ! grep -Fq 'taskiq worker test_project.worker:broker' ARCHITECTURE.md || \
+             ! grep -Fq 'test_project/tasks/example_task.py' ARCHITECTURE.md; then
+            echo "::error::generated README, CLAUDE, or ARCHITECTURE project guidance is incomplete"
+            exit 1
+          fi
+
+          if [[ '${{ matrix.name }}' == 'default' ]]; then
+            for scheduler_path in test_project/scheduler.py test_project/tests/unit/test_scheduler.py scripts/start-scheduler.sh; do
+              if [[ ! -f "$scheduler_path" ]]; then
+                echo "::error file=${scheduler_path}::default generation is missing scheduler files"
+                exit 1
+              fi
+            done
+            if ! grep -q 'component: scheduler' devspace.yaml; then
+              echo "::error file=devspace.yaml::default generation is missing scheduler deployment"
+              exit 1
+            fi
+          fi
 
       - name: Scheduler subsystem excluded
         if: matrix.name == 'no-scheduler'

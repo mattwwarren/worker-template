@@ -1,6 +1,6 @@
-# Worker Template
+# TaskIQ Worker Service
 
-A reusable Copier template for TaskIQ async worker services.
+A TaskIQ async worker service with RabbitMQ task processing and PostgreSQL persistence.
 
 ## Features
 
@@ -15,7 +15,8 @@ A reusable Copier template for TaskIQ async worker services.
 
 ## Quick Start
 
-### As a Template (via Copier)
+<!-- template-only:start -->
+### Generate a Project with Copier
 
 Generate a project from a fresh clone of the public `main` branch. Run these
 commands from an empty parent directory on Linux.
@@ -36,18 +37,19 @@ running these commands, inspect that script and the clone's `_tasks.py` post-
 generation task: Copier's `--trust` option permits template code to execute.
 Change `project_name` to choose the generated package name, and change
 `./my-worker` to choose the destination directory.
+<!-- template-only:end -->
 
-### For Development
+### Development
+
+Run these commands from the project root:
 
 ```bash
-cd worker-template
 uv sync
 TASKIQ_ENV=test uv run pytest
 ```
 
-By default, `uv sync` installs the `dev` dependency group in both generated
-workers and the template checkout. Use `uv sync --no-dev` to install runtime
-dependencies only.
+By default, `uv sync` installs the `dev` dependency group. Use
+`uv sync --no-dev` to install runtime dependencies only.
 
 ### With DevSpace
 

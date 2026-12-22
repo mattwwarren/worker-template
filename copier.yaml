@@ -3,16 +3,27 @@ _templates_suffix: ""
 _envops:
   keep_trailing_newline: true
 _exclude:
-  # Template-maintainer tooling config (cw / auto-dev tracker pin), not for generated projects
-  # The source uv.lock stays out of staging; templatize.sh bounds generated dev tools before
-  # Copier setup. See ARCHITECTURE.md invariant 9.
+  # Source-only template maintenance files; the task still runs from src_path.
+  - "copier.yaml"
+  - "copier.yml"
+  - ".copierignore"
+  - "_tasks.py"
   - ".claude/project-config.yaml"
+  - ".claude/commands/ship-it.md"
+  - ".claude/cw-context.json*"
+  - ".claude/review-verdict.*"
   - "scripts/templatize.sh"
+  - ".cw"
+  - ".cw/**"
   - ".git"
   - ".git/**"
   - ".templatized"
   - ".templatized/**"
   - "REMEDIATION-STATUS.md"
+  - ".github/workflows/validate-template.yml"
+  - ".github/workflows/validate-template.yaml"
+  - ".github/workflows/publish-template.yml"
+  - ".github/workflows/publish-template.yaml"
   # Scheduler subsystem is optional; devspace.yaml's scheduler block is gated in templatize.sh
   - "{% if not enable_scheduler %}{{ project_slug }}/scheduler.py{% endif %}"
   - "{% if not enable_scheduler %}{{ project_slug }}/tests/unit/test_scheduler.py{% endif %}"
@@ -45,7 +56,7 @@ enable_scheduler:
   default: true
 
 _tasks:
-  - "python3 _tasks.py"
+  - ["python3", "{{ _copier_conf.src_path }}/_tasks.py"]
 
 _message_after: |
 

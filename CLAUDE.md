@@ -1,6 +1,6 @@
-# Worker Template - TaskIQ Async Worker Service
+# TaskIQ Async Worker Service
 
-Claude Code configuration for TaskIQ async worker development.
+Project guidance for TaskIQ async worker development.
 
 ## Tech Stack
 
@@ -16,7 +16,7 @@ Claude Code configuration for TaskIQ async worker development.
 ## Project Structure
 
 ```
-worker-template/
+project-root/
 ├── worker_template/       # Main Python package
 │   ├── broker.py          # TaskIQ broker singleton
 │   ├── worker.py          # Worker entrypoint
@@ -38,10 +38,12 @@ worker-template/
 ├── scripts/               # Utility scripts
 ├── tests/                 # Docker Compose for integration tests
 ├── pyproject.toml
-├── copier.yaml            # Copier template configuration
-├── _tasks.py              # Post-generation tasks
 └── dotenv.example
 ```
+
+<!-- template-only:start -->
+The source checkout also contains `copier.yaml` and `_tasks.py` for project generation.
+<!-- template-only:end -->
 
 ## Key Patterns
 
@@ -76,30 +78,19 @@ Pure async functions, session-first parameter, flush not commit.
 
 ## Development Workflow
 
-### Runnable-First Architecture
-
-This template uses a **runnable-first** architecture:
-
-- **Main branch** contains runnable Python code (`worker_template/`)
-- Prepare Copier files locally with `./scripts/templatize.sh .templatized`; see the [README template-generation instructions](README.md#as-a-template-via-copier)
+### Development
 
 ```bash
-# Development happens directly on the template (use --directory flag, no cd needed)
-uv --directory /path/to/worker-template sync
-uv --directory /path/to/worker-template run pytest
-uv --directory /path/to/worker-template run ruff check .
-uv --directory /path/to/worker-template run mypy .
+uv sync
+uv run pytest
+uv run ruff check .
+uv run mypy .
 ```
 
-**Key benefits:**
-- No Copier generation step for development iteration
-- Instant feedback loop: edit, test, repeat
-- Git worktrees enable parallel feature development
-- Template is always in a working state
-
+<!-- template-only:start -->
 ### When to Use Copier
 
-**Use Copier for production instances only.** Follow the [README template-generation instructions](README.md#as-a-template-via-copier) to create a project.
+**Use Copier for production instances only.** Follow the [README project-generation instructions](README.md#generate-a-project-with-copier) to create a project.
 
 ```bash
 # Updating an existing production instance with template changes
@@ -125,6 +116,7 @@ copier copy .templatized/ /tmp/test-worker --trust
 cd /tmp/test-worker
 uv run pytest
 ```
+<!-- template-only:end -->
 
 ## Key Patterns Enforced
 

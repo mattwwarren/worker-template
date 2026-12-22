@@ -1,11 +1,9 @@
 # Architecture
 
-This document describes how the worker template is put together: the process
-model, the task pipeline, the layering rules, and the invariants that keep
-generated projects consistent. It mirrors the section structure of
-`fastapi-template/ARCHITECTURE.md` — the two templates share a skeleton and
-are designed to run side by side against the same Postgres and Redis.
+This document describes the worker process model, task pipeline, layering
+rules, and invariants that keep projects consistent.
 
+<!-- template-only:start -->
 ## The template model: runnable-first
 
 The repository is **directly runnable Python** on `main`. There is no Jinja
@@ -17,6 +15,7 @@ produce the Copier template. Production instances are generated with
 Copier variables (`copier.yaml`): `project_name` / `project_slug` /
 `description` (identity), `port` (health server), `enable_scheduler`
 (scheduler deployment).
+<!-- template-only:end -->
 
 ## Process model
 
@@ -94,7 +93,7 @@ body's first act is `Model.model_validate(raw_input)`; its last is
 - `worker_template/core/` — config, ContextVar logging, Prometheus metrics,
   tenant ContextVar
 - `worker_template/db/` — same engine/session/PoolConfig skeleton as
-  fastapi-template (minus the FastAPI `SessionDep` wrapper), plus
+  the FastAPI service (minus its `SessionDep` wrapper), plus
   `retry.py`
 - `worker_template/realtime/` — write-only Socket.IO emitter
 - `alembic/`, `k8s/`, `devspace.yaml`, `Dockerfile`, `scripts/` —
@@ -128,9 +127,9 @@ Of these, the middleware itself sets only `RUNNING` (pre_execute),
 `COMPLETED`/`FAILED` (post_execute), and `RETRYING`/`FAILED` (on_error).
 Creating the row in the first place (`create_task_execution`, which is what
 produces `PENDING`) is the dispatching caller's responsibility, shown by
-`dispatch_example_task` in `tasks/example_task.py`.
-`QUEUED`/`CANCELLED`/`PARTIAL` remain states an instance sets itself; the
-template ships no code path for them.
+`dispatch_example_task` in `worker_template/tasks/example_task.py`.
+`QUEUED`/`CANCELLED`/`PARTIAL` remain states an instance sets itself; this
+worker defines no code path for them.
 
 `on_error` re-enqueues for real: when `task.retry_count < task.max_retries`
 and the tenant/task retry gate is enabled, it writes `RETRYING`, then re-kicks
@@ -156,7 +155,7 @@ middleware pipeline; other docs point here.)
 Two transaction boundaries exist by design, and they are independent:
 
 - **The task body owns its domain transaction.** Services flush; the task
-  commits (same rule as the API template's "endpoints commit").
+  commits (same rule as the API service's "endpoints commit").
 - **StateTrackingMiddleware owns the TaskExecution row's transaction**, in
   its own session, committed in every branch, with `@db_retry` retrying the
   commit on transient `OperationalError` — so the recorded RUNNING/FAILED
@@ -185,7 +184,7 @@ State transitions also emit realtime events (fire-and-forget) — see below.
 
 ## Data layer
 
-Shared skeleton with fastapi-template, near line-for-line:
+Shared database skeleton with the FastAPI service, near line-for-line:
 
 - `TimestampedTable` (`models/base.py`) — server-generated UUID PKs
   (`gen_random_uuid()`), timezone-aware DB-managed timestamps.
@@ -213,7 +212,7 @@ room `org:{tenant_id}`, are fire-and-forget (a failed emit can never crash a
 task), and are emitted only by `StateTrackingMiddleware` — realtime events
 are 1:1 with state-machine transitions.
 
-`realtime/contracts.py` deliberately **duplicates** the FastAPI template's
+`realtime/contracts.py` deliberately **duplicates** the FastAPI service's
 event models (no shared package); the OpenAPI spec exported by the API
 service is the source of truth for clients, and integration tests are the
 guard that keeps the worker's copies in sync.
@@ -221,8 +220,8 @@ guard that keeps the worker's copies in sync.
 ## Observability
 
 - ECS-style structured logging keyed on task context (`task_id`,
-  `task_name`, `tenant_id`) via ContextVars — the worker analogue of the API
-  template's request-context logging.
+  `task_name`, `tenant_id`) via ContextVars — the worker analogue of API
+  request-context logging.
 - Prometheus task-lifecycle metrics exposed on the health server's
   `/metrics` (runtime-gated by `ENABLE_METRICS`).
 
@@ -254,24 +253,23 @@ guard that keeps the worker's copies in sync.
 - DevSpace + k3d for local dev: deploys postgres, rabbitmq, redis, worker,
   scheduler standalone, or just worker+scheduler when running as a
   dependency of the meta-workspace (shared infra assumed).
-- The `k8s/` manifests (postgres/rabbitmq/redis) are for the template repo's
+<!-- template-only:start -->
+- The `k8s/` manifests (postgres/rabbitmq/redis) are for the source repo's
   own dev loop only — `.copierignore` excludes them from generated projects;
   instance infrastructure is managed at workspace level.
+<!-- template-only:end -->
 - CI (`ci.yml`) runs on every PR to `main` and every push to `main`:
   Pre-commit checks, Lint (`ruff check` + `ruff format --check`), Type Check
   (`mypy worker_template`), Unit Tests, Integration Tests (real Postgres via
   `pytest-docker`), and a Coverage Check that combines both suites' coverage
-  and enforces `--fail-under=90`. `validate-template.yml` templatizes the
-  repo, generates a project via Copier for each `enable_scheduler` matrix
-  leg, and validates the generated output's own pre-commit/lint/mypy/Docker
-  build on every PR and weekly (Monday at 06:17 UTC) — see the generated-output
-  drift principle (§7 P4). Together these are the 7 required status checks
-  branch protection enforces on `main`
-  (Pre-commit checks, Lint, Type Check, Unit Tests, Integration Tests,
-  Coverage Check, Validate (default)); merging is via `/ship-it`, which arms
-  `gh pr merge --auto` once they're required (see
-  `.claude/commands/ship-it.md`). Generated gate-tool bounds are described in
-  §7 P6; §7 P3 covers temporary root-level migration holdbacks.
+  and enforces `--fail-under=90`.
+
+<!-- template-only:start -->
+The template-validation workflow generates both scheduler variants and checks
+their pre-commit, lint, mypy, and Docker gates. Repository merge policy
+requires these checks; generated gate-tool bounds are documented with source
+maintenance guidance.
+<!-- template-only:end -->
 
 ## Invariants (the short list)
 
@@ -293,9 +291,11 @@ The fuller rationale behind these — the why, not just the what — lives in
 7. Task registration is import-driven — new task modules must be imported in
    `tasks/__init__.py`.
 8. The broker is env-switched: tests always run on `InMemoryBroker`.
+<!-- template-only:start -->
 9. Generated Copier projects omit the source `uv.lock` and resolve dependencies
    fresh; generated Ruff and mypy stay within verified minor ranges, and
    `validate-template.yml` validates both variants weekly. *(see §7 P6)*
+<!-- template-only:end -->
 
 ## 7. Principles
 
@@ -325,6 +325,7 @@ header. Hand-editing a migration silently decouples it from the model
 diff it was generated to represent, and the next autogenerate run won't
 know to reconcile a change nobody told it about.
 
+<!-- template-only:start -->
 ### P3. Root dependency holdbacks carry an expiry
 
 A root-level holdback ceiling (`[tool.uv].constraint-dependencies` in
@@ -375,6 +376,7 @@ both scheduler variants through `validate-template.yml`. The weekly run
 (Monday at 06:17 UTC) checks fresh resolution for regressions within the
 allowed ranges. Adopting a newer minor requires deliberately updating its
 upper bound and validating both variants.
+<!-- template-only:end -->
 
 ## 8. Anti-patterns
 
@@ -397,6 +399,7 @@ from the version running in k8s, with no error until behavior actually
 diverges. Any new image reference in either location must be pinned the
 same way.
 
+<!-- template-only:start -->
 ### A3. Committing ephemeral session/review-artifact output
 
 Files like `.claude/review-verdict.*` are cw/auto-dev session output, not
@@ -407,3 +410,4 @@ because their content contains the literal string `worker_template`, trip
 PRs. PR #24 hit this exact failure and had to add an explicit exclusion
 pattern after the fact — new ephemeral output should be `.gitignore`d up
 front instead.
+<!-- template-only:end -->
