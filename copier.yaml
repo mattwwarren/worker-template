@@ -7,6 +7,10 @@ _exclude:
   # The source uv.lock stays out of staging; templatize.sh bounds generated dev tools before
   # Copier setup. See ARCHITECTURE.md invariant 9.
   - ".claude/project-config.yaml"
+  # Setting _exclude replaces Copier's defaults, so the template config must be listed
+  # here. Rendered, its _message_after bakes a per-run destination path into the
+  # project, and `copier update` then conflicts on an untouched file.
+  - "copier.yaml"
   - "scripts/templatize.sh"
   - ".git"
   - ".git/**"
