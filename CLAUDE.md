@@ -1,6 +1,6 @@
-# Worker Template - TaskIQ Async Worker Service
+# TaskIQ Async Worker Service
 
-Claude Code configuration for TaskIQ async worker development.
+Project guidance for TaskIQ async worker development.
 
 ## Tech Stack
 
@@ -16,7 +16,7 @@ Claude Code configuration for TaskIQ async worker development.
 ## Project Structure
 
 ```
-worker-template/
+project-root/
 ├── worker_template/       # Main Python package
 │   ├── broker.py          # TaskIQ broker singleton
 │   ├── worker.py          # Worker entrypoint
@@ -38,10 +38,12 @@ worker-template/
 ├── scripts/               # Utility scripts
 ├── tests/                 # Docker Compose for integration tests
 ├── pyproject.toml
-├── copier.yaml            # Copier template configuration
-├── _tasks.py              # Post-generation tasks
 └── dotenv.example
 ```
+
+<!-- template-only:start -->
+The source checkout also contains `copier.yaml` and `_tasks.py` for project generation.
+<!-- template-only:end -->
 
 ## Key Patterns
 
@@ -76,12 +78,25 @@ Pure async functions, session-first parameter, flush not commit.
 
 ## Development Workflow
 
+### Development
+
+```bash
+uv sync
+TASKIQ_ENV=test uv run pytest
+uv run ruff check .
+uv run mypy .
+uv run ty check
+```
+
+<!-- template-only:start -->
 ### Runnable-First Architecture
 
-This template uses a **runnable-first** architecture:
+This source repository uses a **runnable-first** architecture:
 
 - **Main branch** contains runnable Python code (`worker_template/`)
-- Prepare Copier files locally with an absolute source and output path, for example `SOURCE_ROOT="$(realpath -e /path/to/worker-template)" && "$SOURCE_ROOT/scripts/templatize.sh" "$SOURCE_ROOT/.templatized"`; see the [README template-generation instructions](README.md#as-a-template-via-copier)
+- Prepare Copier files locally with an absolute source and output path, for
+  example `SOURCE_ROOT="$(realpath -e /path/to/worker-template)" && "$SOURCE_ROOT/scripts/templatize.sh" "$SOURCE_ROOT/.templatized"`;
+  see the [README project-generation instructions](README.md#generate-a-project-with-copier).
 
 ```bash
 # Development happens directly on the template (use --directory flag, no cd needed)
@@ -91,6 +106,7 @@ uv --directory /path/to/worker-template run ruff check .
 uv --directory /path/to/worker-template run mypy .
 uv --directory /path/to/worker-template run ty check
 ```
+<!-- template-only:end -->
 
 ### Automated quality gates
 
@@ -105,15 +121,23 @@ uv --directory /path/to/worker-template run ty check
 `ty check` covers maintained code and tests, excluding generated migrations in
 `alembic/versions` as configured in `pyproject.toml`.
 
+<!-- template-only:start -->
 **Key benefits:**
 - No Copier generation step for development iteration
 - Instant feedback loop: edit, test, repeat
 - Git worktrees enable parallel feature development
 - Template is always in a working state
+<!-- template-only:end -->
 
+<!-- template-only:start -->
 ### When to Use Copier
 
-**Use Copier for production instances only.** Follow the [README template-generation instructions](README.md#as-a-template-via-copier) to create a project. Keep the local clone and its `.templatized` repository at the absolute path recorded in `.copier-answers.yml`; refresh that clone and rerun staging at the same path before updating. Commit generated answers with the project baseline, and run updates from a clean generated project.
+**Use Copier for production instances only.** Follow the [README project-generation
+instructions](README.md#generate-a-project-with-copier) to create a project. Keep
+the local clone and its `.templatized` repository at the absolute path recorded
+in `.copier-answers.yml`; refresh that clone and rerun staging at the same path
+before updating. Commit generated answers with the project baseline, and run
+updates from a clean generated project.
 
 ```bash
 # Updating an existing production instance with template changes
@@ -142,6 +166,7 @@ copier copy --vcs-ref=HEAD "$SOURCE_ROOT/.templatized" /tmp/test-worker --trust
 cd /tmp/test-worker
 uv run pytest
 ```
+<!-- template-only:end -->
 
 ## Key Patterns Enforced
 
