@@ -20,6 +20,12 @@
 
 set -euo pipefail
 
+# Git hooks and `git rebase --exec` export these, and they override `git -C`:
+# init, config and commit would then act on the caller's repository, marking it
+# as managed so that a later run could `rsync --delete` its working tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'

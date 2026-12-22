@@ -400,6 +400,29 @@ jobs:
             exit 1
           fi
           test -z "$(git -C "${nested_output}" status --porcelain --untracked-files=all)"
+
+          # Inherited Git environment (hooks, rebase --exec) must not redirect the script.
+          decoy="${fixture}/decoy-repository"
+          git init -q "${decoy}"
+          printf 'decoy\n' > "${decoy}/file.txt"
+          git -C "${decoy}" add -A
+          git -C "${decoy}" -c user.name='Template Test' -c user.email='template-test@example.invalid' \
+            commit -q -m decoy
+          decoy_head="$(git -C "${decoy}" rev-parse HEAD)"
+          decoy_refs="$(git -C "${decoy}" show-ref)"
+          env_output="${fixture}/env-output"
+          GIT_DIR="${decoy}/.git" GIT_WORK_TREE="${decoy}" GIT_INDEX_FILE="${decoy}/.git/index" \
+            "${script}" "${env_output}"
+          test "$(git -C "${decoy}" rev-parse HEAD)" = "${decoy_head}"
+          test "$(git -C "${decoy}" show-ref)" = "${decoy_refs}"
+          test -z "$(git -C "${decoy}" status --porcelain --untracked-files=all)"
+          marker_rc=0
+          git -C "${decoy}" config --local --get templatize.managed || marker_rc=$?
+          test "${marker_rc}" -eq 1
+          test "$(git -C "${env_output}" config --local --get templatize.managed)" = true
+          test -z "$(git -C "${env_output}" status --porcelain --untracked-files=all)"
+          git -C "${env_output}" cat-file -e HEAD:copier.yaml
+
           rm -rf -- "${child}" "${child}.templatize.lock"
           "${script}" "${parent}"
           test -z "$(git -C "${parent}" status --porcelain --untracked-files=all)"
