@@ -9,6 +9,8 @@ dependencies = [
     "taskiq-aio-pika>=0.6.0",
     "taskiq-redis>=1.2.3",
     "sqlmodel>=0.0.47",
+    # Why: SQLAlchemy 2.1 no longer installs greenlet by default; the async engine needs it.
+    "sqlalchemy[asyncio]>=2.0.54",
     "psycopg[binary,pool]>=3.3.6",
     "alembic>=1.20.0",
     "pydantic-settings>=2.15.0",
