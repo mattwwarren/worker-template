@@ -224,6 +224,7 @@ jobs:
           parent_tree="$(git -C "${parent}" rev-parse 'HEAD^{tree}')"
           parent_refs="$(git -C "${parent}" show-ref)"
           test -z "$(git -C "${parent}" status --porcelain --untracked-files=all)"
+          parent_entries="$(ls -A "${parent}")"
           if text="$(timeout 45 "${script}" "${child}" 2>&1)"; then
             echo "managed parent unexpectedly allowed nested child" >&2
             exit 1
@@ -231,6 +232,9 @@ jobs:
           grep -F 'managed staging repository' <<<"${text}"
           test ! -e "${child}"
           test ! -e "${child}.templatize.lock"
+          test "$(stat -Lc '%d:%i' "${parent}")" = "${parent_identity}"
+          test "$(stat -Lc '%d:%i' "${parent}.templatize.lock")" = "${parent_lock_identity}"
+          test "$(ls -A "${parent}")" = "${parent_entries}"
           test "$(git -C "${parent}" rev-parse HEAD)" = "${parent_head}"
           test "$(git -C "${parent}" rev-parse 'HEAD^{tree}')" = "${parent_tree}"
           test "$(git -C "${parent}" show-ref)" = "${parent_refs}"
