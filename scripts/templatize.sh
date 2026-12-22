@@ -227,6 +227,7 @@ EXCLUDE_PATTERNS=(
     # Template infrastructure files (not for generated projects)
     ".github/workflows/publish-template.yml"
     ".github/workflows/validate-template.yml"
+    ".github/template-validation"
     "scripts/templatize.sh"
     # cw session artifacts (not project template content)
     ".claude/cw-context.json*"

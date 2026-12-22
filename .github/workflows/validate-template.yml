@@ -1,15 +1,18 @@
 # validate-template.yml - Validate template generation
 #
 # Templatizes the runnable project, generates a project from it with Copier,
-# and checks the generated project passes its own pre-commit, lint,
-# type-check, and Docker build.
+# and checks the generated project passes its own gates and boots its
+# production worker image.
 #
 # Runs on:
 # - Push to main (when template-related files change)
-# - Pull requests to main
+# - Every pull request
 # - Weekly schedule (Monday at 06:17 UTC)
 
 name: Validate Template
+
+permissions:
+  contents: read
 
 on:
   workflow_call:
@@ -23,11 +26,11 @@ on:
       - '{{_copier_conf.answers_file}}.jinja'
       - '_tasks.py'
       - 'scripts/templatize.sh'
+      - '.github/template-validation/**'
       - 'worker_template/**'
       - 'pyproject.toml'
       - 'Dockerfile'
   pull_request:
-    branches: [main]
 
 jobs:
   validate:
@@ -44,16 +47,20 @@ jobs:
           - name: no-scheduler
             data_args: "--data enable_scheduler=false"
 
-    name: Validate (${{ matrix.name }})
+    name: Generate and boot (${{ matrix.name }})
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
       - name: Run templatize script
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
           chmod +x ./scripts/templatize.sh
           ./scripts/templatize.sh "${GITHUB_WORKSPACE}/.templatized"
@@ -133,8 +140,6 @@ jobs:
           real_git="$(command -v git)"
           fixture="$(mktemp -d /tmp/templatize-overlap.XXXXXXXX)"
           holder=""
-          ready_fd=""
-          release_fd=""
           finish_holder() {
             if [[ -n "${holder}" ]]; then
               printf 'release\n' >&8 2>/dev/null || true
@@ -146,7 +151,7 @@ jobs:
           }
           cleanup() {
             finish_holder
-            rm -rf -- "${fixture}"
+            rm -rf -- "${fixture:?}"
           }
           trap cleanup EXIT
 
@@ -244,7 +249,7 @@ jobs:
           test -z "$(git -C "${sibling}" status --porcelain --untracked-files=all)"
 
           finish_holder
-          rm -rf -- "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+          rm -rf -- "${case_root:?}/bin" "${ready_fifo:?}" "${release_fifo:?}"
 
           # Child output wins first; its shared ancestor lock blocks the parent.
           case_root="${fixture}/child-first"
@@ -305,7 +310,7 @@ jobs:
           "${script}" "${other}"
 
           finish_holder
-          rm -rf -- "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+          rm -rf -- "${case_root:?}/bin" "${ready_fifo:?}" "${release_fifo:?}"
 
           # An already-present nested repository and lock must be detected before deletion.
           case_root="${fixture}/nested-layout"
@@ -443,16 +448,41 @@ jobs:
         run: pipx install copier
 
       - name: Generate project (${{ matrix.name }})
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
-          copier copy --trust --defaults --vcs-ref=HEAD "${GITHUB_WORKSPACE}/.templatized" /tmp/test-project \
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          source="${GITHUB_WORKSPACE}/.templatized"
+          for forbidden in uv.lock .venv node_modules .github/template-validation; do
+            if [[ -e "${source}/${forbidden}" ]]; then
+              echo "staged template unexpectedly contains ${forbidden}" >&2
+              exit 1
+            fi
+          done
+          generated_dir="$(mktemp -d "${RUNNER_TEMP}/test-project.XXXXXXXX")"
+          echo "GENERATED_DIR=${generated_dir}" >> "${GITHUB_ENV}"
+          setup_log="${RUNNER_TEMP}/copier-${MATRIX_NAME}.log"
+          if ! copier copy --trust --defaults --vcs-ref=HEAD "${source}" "${generated_dir}" \
             --data project_name="Test Project" \
-            ${{ matrix.data_args }}
+            ${{ matrix.data_args }} 2>&1 | tee "${setup_log}"; then
+            echo "Copier failed while generating ${MATRIX_NAME}" >&2
+            exit 1
+          fi
+          if grep -En '\[error\]' "${setup_log}"; then
+            echo "Copier reported a setup error for ${MATRIX_NAME}" >&2
+            exit 1
+          fi
 
       - name: Verify generated Copier answers
         env:
           MATRIX_NAME: ${{ matrix.name }}
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
-          uv run --no-project --with pyyaml python - /tmp/test-project "${GITHUB_WORKSPACE}/.templatized" "${MATRIX_NAME}" <<'PY'
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          uv run --no-project --with pyyaml python - "${GENERATED_DIR}" "${GITHUB_WORKSPACE}/.templatized" "${MATRIX_NAME}" <<'PY'
           import pathlib
           import subprocess
           import sys
@@ -485,10 +515,17 @@ jobs:
           assert answers["enable_scheduler"] is expected_scheduler, answers
           PY
 
+          git -C "${GENERATED_DIR}" init -q
+          git -C "${GENERATED_DIR}" add -A
+          generated_root="$(git -C "${GENERATED_DIR}" rev-parse --show-toplevel)"
+          test "${generated_root}" = "$(realpath "${GENERATED_DIR}")"
+          test -z "$(git -C "${GENERATED_DIR}" remote)"
+
       - name: Scheduler subsystem excluded
         if: matrix.name == 'no-scheduler'
         run: |
-          cd /tmp/test-project
+          set -euo pipefail
+          cd "${GENERATED_DIR}"
           for f in test_project/scheduler.py test_project/tests/unit/test_scheduler.py scripts/start-scheduler.sh; do
             if [ -e "$f" ]; then
               echo "::error::$f should be excluded when enable_scheduler=false"
@@ -501,36 +538,103 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: cd /tmp/test-project && uv sync
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          test -f "${GENERATED_DIR}/.env"
+          test -d "${GENERATED_DIR}/.venv"
+          test -f "${GENERATED_DIR}/uv.lock"
+          cd "${GENERATED_DIR}"
+          uv sync --locked
 
       - name: Generated project passes its own pre-commit
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
-          cd /tmp/test-project
-          git init -q
-          git add -A
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
           uv run pre-commit run --all-files
 
       - name: Lint (ruff check)
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
-          cd /tmp/test-project
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
           uv run ruff check .
 
-      - name: Type check (mypy)
-        run: cd /tmp/test-project && uv run mypy .
+      - name: Format check (ruff)
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
+          uv run ruff format --check .
 
-      - name: Build Docker image
-        run: cd /tmp/test-project && docker build -t test:latest .
+      - name: Type check (mypy)
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
+          uv run mypy .
+          uv run mypy test_project
+
+      - name: Unit tests
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
+          env COVERAGE_FILE=.coverage.unit TASKIQ_ENV=test uv run pytest test_project/tests/unit/ \
+            -v --tb=short -o "addopts=" \
+            --cov=test_project --cov-report=term-missing
+
+      - name: Integration tests
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
+          env COVERAGE_FILE=.coverage.integration TASKIQ_ENV=test uv run pytest test_project/tests/integration/ \
+            -v --tb=short -n auto -o "addopts=" \
+            --cov=test_project --cov-report=term-missing
+
+      - name: Combined coverage
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
+          cd "${GENERATED_DIR}"
+          uv run coverage combine .coverage.unit .coverage.integration
+          uv run coverage report --fail-under=90
+
+      - name: Build and boot production worker
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
+        run: bash "${GITHUB_WORKSPACE}/.github/template-validation/smoke.sh" "${GENERATED_DIR}"
 
       - name: Update a tagged generated project to current template
         env:
           MATRIX_NAME: ${{ matrix.name }}
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-cache-${{ matrix.name }}
         run: |
           set -euo pipefail
+          unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT CONDA_PREFIX PYTHONPATH
           root="${GITHUB_WORKSPACE}"
           script="${root}/scripts/templatize.sh"
           stage="${root}/.templatized"
           preview="${root}/preview"
-          tagged_project="/tmp/test-project-tagged"
+          tagged_project="$(mktemp -d "${RUNNER_TEMP}/test-project-tagged.XXXXXXXX")"
           fixture="$(mktemp -d /tmp/templatize-tagged.XXXXXXXX)"
           absent_parent="$(mktemp -d /tmp/templatize-absent.XXXXXXXX)"
           absent_output="${absent_parent}/not-created"
@@ -541,7 +645,7 @@ jobs:
           pristine_tree="$(git -C "${stage}" rev-parse 'HEAD^{tree}')"
           preview_head="$(git -C "${preview}" rev-parse HEAD)"
           preview_tree="$(git -C "${preview}" rev-parse 'HEAD^{tree}')"
-          marker='TEMPLATE_TAGGED_BASELINE_FOR_UPDATE_TEST'
+          marker="TEMPLATE_TAGGED_BASELINE_FOR_UPDATE_TEST"
           test -z "$(git -C "${stage}" status --porcelain --untracked-files=all)"
 
           printf '\n%s\n' "${marker}" >> "${stage}/README.md"
@@ -710,12 +814,33 @@ jobs:
             exit 1
           fi
           cd "${tagged_project}"
-          uv sync
-          TASKIQ_ENV=test uv run pytest -o addopts= test_project/tests/integration/test_worker_lifecycle.py
+          uv sync --locked
+          env TASKIQ_ENV=test uv run pytest -o addopts= test_project/tests/integration/test_worker_lifecycle.py
 
       - name: Summary
         if: always()
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+          CONFIGURATION: ${{ matrix.data_args || 'defaults' }}
         run: |
-          echo "## Validation: ${{ matrix.name }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Configuration: \`${{ matrix.data_args || 'defaults' }}\`" >> $GITHUB_STEP_SUMMARY
+          printf '%s\n' \
+            "## Validation: ${MATRIX_NAME}" \
+            "" \
+            "Configuration: \`${CONFIGURATION}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+  required-validation:
+    name: Validate (default)
+    needs: validate
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require both generated variants
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+        run: |
+          set -euo pipefail
+          if [[ "${VALIDATE_RESULT}" != success ]]; then
+            echo "Generated-project matrix finished with ${VALIDATE_RESULT}" >&2
+            exit 1
+          fi
