@@ -4,6 +4,9 @@ _envops:
   keep_trailing_newline: true
 _exclude:
   # Source-only template maintenance files; the task still runs from src_path.
+  # Setting _exclude replaces Copier's defaults, so the template config must be listed
+  # here. Rendered, its _message_after bakes a per-run destination path into the
+  # project, and `copier update` then conflicts on an untouched file.
   - "copier.yaml"
   - "copier.yml"
   - ".copierignore"

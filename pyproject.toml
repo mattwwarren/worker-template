@@ -4,11 +4,12 @@ version = "0.1.0"
 description = "A TaskIQ async worker service template"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    # Why: capped below 0.13.0 pending the deferred taskiq 0.13.0 evaluation tracked in issue #25.
-    "taskiq>=0.12.4,<0.13.0",
+    "taskiq>=0.13.0",
     "taskiq-aio-pika>=0.6.0",
-    "taskiq-redis>=1.2.3",
+    "taskiq-redis>=1.2.4",
     "sqlmodel>=0.0.47",
+    # Why: SQLAlchemy 2.1 no longer installs greenlet by default; the async engine needs it.
+    "sqlalchemy[asyncio]>=2.0.54",
     "psycopg[binary,pool]>=3.3.6",
     "alembic>=1.20.0",
     "pydantic-settings>=2.15.0",
@@ -31,6 +32,7 @@ dev = [
     "filelock>=4.0.3",
     "ruff>=0.16.9",
     "mypy>=2.3.1",
+    "ty==0.0.84",
     "pre-commit>=4.6.0",
 ]
 
@@ -42,6 +44,9 @@ build-backend = "hatchling.build"
 line-length = 119
 target-version = "py314"
 extend-exclude = ["alembic/versions"]
+
+[tool.ty.src]
+exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = [

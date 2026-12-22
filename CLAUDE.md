@@ -10,7 +10,7 @@ Project guidance for TaskIQ async worker development.
 - **Database**: PostgreSQL with SQLAlchemy/SQLModel (async)
 - **Health Server**: FastAPI (lightweight, port 8080)
 - **Testing**: pytest, pytest-asyncio
-- **Linting**: ruff, mypy
+- **Linting and type checking**: ruff, mypy, ty
 - **Container**: Docker, Kubernetes
 
 ## Project Structure
@@ -82,20 +82,69 @@ Pure async functions, session-first parameter, flush not commit.
 
 ```bash
 uv sync
-uv run pytest
+TASKIQ_ENV=test uv run pytest
 uv run ruff check .
 uv run mypy .
+uv run ty check
 ```
+
+<!-- template-only:start -->
+### Runnable-First Architecture
+
+This source repository uses a **runnable-first** architecture:
+
+- **Main branch** contains runnable Python code (`worker_template/`)
+- Prepare Copier files locally with an absolute source and output path, for
+  example `SOURCE_ROOT="$(realpath -e /path/to/worker-template)" && "$SOURCE_ROOT/scripts/templatize.sh" "$SOURCE_ROOT/.templatized"`;
+  see the [README project-generation instructions](README.md#generate-a-project-with-copier).
+
+```bash
+# Development happens directly on the template (use --directory flag, no cd needed)
+uv --directory /path/to/worker-template sync
+uv --directory /path/to/worker-template run pytest
+uv --directory /path/to/worker-template run ruff check .
+uv --directory /path/to/worker-template run mypy .
+uv --directory /path/to/worker-template run ty check
+```
+<!-- template-only:end -->
+
+### Automated quality gates
+
+- Local all-files hooks: `uv run pre-commit run --all-files`. Hooks run
+  `uv run ruff check --fix worker_template`, `uv run ruff format worker_template`,
+  `uv run mypy worker_template`, and `uv run ty check`.
+- CI lint: `uv run ruff check .` and `uv run ruff format --check .`.
+- CI type checks: `uv run mypy worker_template` and `uv run ty check`.
+- CI unit and integration jobs run pytest separately and combine coverage with
+  a 90% minimum.
+
+`ty check` covers maintained code and tests, excluding generated migrations in
+`alembic/versions` as configured in `pyproject.toml`.
+
+<!-- template-only:start -->
+**Key benefits:**
+- No Copier generation step for development iteration
+- Instant feedback loop: edit, test, repeat
+- Git worktrees enable parallel feature development
+- Template is always in a working state
+<!-- template-only:end -->
 
 <!-- template-only:start -->
 ### When to Use Copier
 
-**Use Copier for production instances only.** Follow the [README project-generation instructions](README.md#generate-a-project-with-copier) to create a project.
+**Use Copier for production instances only.** Follow the [README project-generation
+instructions](README.md#generate-a-project-with-copier) to create a project. Keep
+the local clone and its `.templatized` repository at the absolute path recorded
+in `.copier-answers.yml`; refresh that clone and rerun staging at the same path
+before updating. Commit generated answers with the project baseline, and run
+updates from a clean generated project.
 
 ```bash
 # Updating an existing production instance with template changes
 cd /path/to/my-worker
-copier update
+copier update --trust --defaults --vcs-ref=HEAD
+git diff   # resolve any conflict markers or *.rej files
+git add -A && git commit -m "Update from template"
 ```
 
 **Do NOT use Copier for:**
@@ -109,10 +158,11 @@ Before releasing, test that template generation works:
 
 ```bash
 # Generate templatized version
-./scripts/templatize.sh
+SOURCE_ROOT="$(realpath -e /path/to/worker-template)"
+"$SOURCE_ROOT/scripts/templatize.sh" "$SOURCE_ROOT/.templatized"
 
 # Test generation locally
-copier copy .templatized/ /tmp/test-worker --trust
+copier copy --vcs-ref=HEAD "$SOURCE_ROOT/.templatized" /tmp/test-worker --trust
 cd /tmp/test-worker
 uv run pytest
 ```
@@ -123,7 +173,7 @@ uv run pytest
 ### Code Quality
 
 - **Zero linter violations** - `ruff check` must pass
-- **Zero type errors** - `mypy` must pass
+- **Zero type errors** - `mypy` and `ty` must pass
 - **100% test pass rate** - All tests must pass
 - **No shortcuts** - Fix root causes, no suppressions
 
@@ -174,7 +224,7 @@ uv run pytest
 2. Create task implementation in `worker_template/tasks/`
 3. Register task in `worker_template/tasks/__init__.py`
 4. Write tests in `worker_template/tests/`
-5. Run: `uv run pytest && uv run ruff check . && uv run mypy .`
+5. Run: `uv run pytest && uv run ruff check . && uv run mypy . && uv run ty check`
 
 ### Debug a Task
 

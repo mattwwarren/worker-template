@@ -96,6 +96,9 @@ jobs:
       - name: Mypy
         run: uv run mypy worker_template
 
+      - name: ty check
+        run: uv run ty check
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest

@@ -238,6 +238,7 @@ class TestStateTrackingOnError:
             mock_kicker.with_task_id.assert_called_once_with(msg.task_id)
             mock_kicker.kiq.assert_awaited_once_with(*msg.args, **msg.kwargs)
             assert mock_audit.await_count == 1
+            assert mock_audit.await_args_list[0].kwargs["tenant_id"] == tenant_id
             assert isinstance(result.error, NoResultError)
 
     async def test_shadow_mode_records_without_requeue(
@@ -417,6 +418,7 @@ class TestStateTrackingOnError:
             patch(_SESSION_MAKER, mock_maker),
             patch("worker_template.middleware.state_tracking.get_task_execution", return_value=None),
             patch("worker_template.middleware.state_tracking.update_task_status") as mock_update,
+            patch("worker_template.middleware.state_tracking.record_task_attempt") as mock_audit,
             patch("worker_template.middleware.state_tracking.AsyncKicker") as mock_kicker_cls,
         ):
             await middleware.on_error(msg, result, exc)
@@ -430,6 +432,7 @@ class TestStateTrackingOnError:
                 status_message="Task failed (max retries exceeded)",
             )
             mock_kicker_cls.assert_not_called()
+            mock_audit.assert_not_awaited()
             assert result.error is None
 
     async def test_retry_dispatch_failure_reconciles_to_failed(
@@ -481,6 +484,7 @@ class TestStateTrackingOnError:
                 status_message="Task failed (retry dispatch error)",
             )
             assert mock_audit.await_count == 2
+            assert [call.kwargs["tenant_id"] for call in mock_audit.await_args_list] == [tenant_id, tenant_id]
             assert result.error is None
 
     async def test_skips_when_no_task_execution_id(self, middleware: StateTrackingMiddleware) -> None:

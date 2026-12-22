@@ -40,6 +40,7 @@ async def close_emitter() -> None:
     mgr = _sio.manager
     _sio = None
     try:
+        assert isinstance(mgr, socketio.AsyncRedisManager)
         client = mgr.redis
         if client is not None:
             await client.aclose()

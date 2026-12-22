@@ -260,15 +260,46 @@ guard that keeps the worker's copies in sync.
 <!-- template-only:end -->
 - CI (`ci.yml`) runs on every PR to `main` and every push to `main`:
   Pre-commit checks, Lint (`ruff check` + `ruff format --check`), Type Check
-  (`mypy worker_template`), Unit Tests, Integration Tests (real Postgres via
-  `pytest-docker`), and a Coverage Check that combines both suites' coverage
-  and enforces `--fail-under=90`.
+  (`mypy worker_template` + `ty check`), Unit Tests, Integration Tests (real
+  Postgres via `pytest-docker`), and a Coverage Check that combines both suites'
+  coverage and enforces `--fail-under=90`.
 
 <!-- template-only:start -->
-The template-validation workflow generates both scheduler variants and checks
-their pre-commit, lint, mypy, and Docker gates. Repository merge policy
-requires these checks; generated gate-tool bounds are documented with source
-maintenance guidance.
+The template-validation workflow (`validate-template.yml`) templatizes the
+candidate merge checkout, then generates a fresh project via Copier for each
+`enable_scheduler` answer set. Both variants run generated-project pre-commit,
+Ruff lint/format, whole-tree and package mypy, `ty check`, unit and integration
+tests with combined 90% coverage, then build and boot the production worker
+image. Its migrations must reach the sole Alembic head; the HTTP health endpoint
+and RabbitMQ consumer must be live. This runs on every PR and weekly (Monday at
+06:17 UTC) — see the generated-output drift principle (§7 P4).
+
+Docker Engine with Compose v2, `uv`, and Copier are required for local
+reproduction. The smoke test waits up to 120 seconds for healthy dependencies
+and 90 seconds for the worker; failures print Compose state and logs before
+cleanup. Matrix checks are named `Generate and boot (default)` and `Generate
+and boot (no-scheduler)`. Branch protection requires the single aggregate
+`Validate (default)` check, which fails unless both variants pass. To reproduce
+either image boot locally, stage the current tree, then copy into a separate
+empty directory and run the helper:
+
+```bash
+stage="$(mktemp -d)"
+project="$(mktemp -d)"
+./scripts/templatize.sh "${stage}"
+copier copy --trust --defaults --vcs-ref=HEAD "${stage}" "${project}" \
+  --data project_name="Test Project"
+bash .github/template-validation/smoke.sh "${project}"
+```
+
+For the other variant, use a new empty `project` directory and add
+`--data enable_scheduler=false` to `copier copy`. Together these checks are
+the 7 required status checks branch protection enforces on `main`
+(Pre-commit checks, Lint, Type Check, Unit Tests, Integration Tests,
+Coverage Check, Validate (default)); merging is via `/ship-it`, which arms
+`gh pr merge --auto` once they're required (see
+`.claude/commands/ship-it.md`). Generated gate-tool bounds are described in
+§7 P6; §7 P3 covers temporary root-level migration holdbacks.
 <!-- template-only:end -->
 
 ## Invariants (the short list)
@@ -343,12 +374,18 @@ gate-tool bounds follow P6.
 
 `scripts/templatize.sh` (`Step 6/6`, "remaining hardcoded references")
 fails the build if any literal `worker_template` string leaks into the
-Copier-templatized tree, and `validate-template.yml` runs that guard plus a
-full Copier-generate → pre-commit/lint/mypy/Docker-build cycle, on both the
-default and `enable_scheduler=false` matrix legs, on every PR. This caught
-a real violation once (PR #24 committed `.claude/review-verdict.*` files
-containing the string `worker_template`, which the guard rejected) — the
-mechanism is load-bearing, not aspirational.
+Copier-templatized tree. `validate-template.yml` runs that guard and, for both
+the default and `enable_scheduler=false` variants on every PR, copies into a
+fresh directory with fresh dependency resolution, runs generated-project
+pre-commit, Ruff, mypy, unit and integration tests, combines coverage, builds
+the production image, and boots it against disposable Postgres, Redis, and
+RabbitMQ services. Worker startup must apply migrations and expose healthy
+HTTP plus a live broker consumer. The two matrix results feed the required
+`Validate (default)` check. The local reproduction command and prerequisites
+are documented in Deployment above. This caught a real violation once (PR #24
+committed `.claude/review-verdict.*` files containing the string
+`worker_template`, which the guard rejected) — the mechanism is load-bearing,
+not aspirational.
 
 ### P5. Never inline the package/slug path in long string literals
 
@@ -367,9 +404,9 @@ path at ten different line lengths.
 
 `scripts/templatize.sh` omits the source `uv.lock`, so generated projects
 resolve dependencies fresh. Its `cap_dependency` function bounds Ruff to
-`<0.17` and mypy to `<2.4` in the generated `pyproject.toml` dev group. These
-ongoing gate-tool bounds are separate from P3's temporary root-level migration
-holdbacks, and do not need an expiry ticket.
+`<0.17` and mypy to `<2.4` in the generated `pyproject.toml` dev group; ty is
+pinned to `0.0.84`. These ongoing gate-tool bounds are separate from P3's
+temporary root-level migration holdbacks, and do not need an expiry ticket.
 
 Review each tool's lower and upper bounds together during upgrades, and run
 both scheduler variants through `validate-template.yml`. The weekly run
