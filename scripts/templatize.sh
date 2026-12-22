@@ -273,7 +273,7 @@ fi
 if [[ "${DEST_HAS_GIT}" -eq 0 ]]; then
     validate_locked_ancestors
     is_managed_ancestor "${CURRENT_DIR}"
-    git -C "${CANONICAL_OUTPUT}" init -q || fail "could not initialize template history"
+    git -c init.templateDir= -C "${CANONICAL_OUTPUT}" init -q || fail "could not initialize template history"
     git -C "${CANONICAL_OUTPUT}" config --local templatize.managed true \
         || fail "could not mark template repository as managed"
 fi
@@ -719,11 +719,13 @@ if git -C "${CANONICAL_OUTPUT}" diff --cached --quiet; then
 else
     DIFF_STATUS=$?
     [[ "${DIFF_STATUS}" -eq 1 ]] || fail "could not compare staged template snapshot"
+    # Ambient signing or hooks must not fail the commit after the output is rewritten.
     GIT_AUTHOR_NAME="Template Staging" \
         GIT_AUTHOR_EMAIL="template-staging@example.invalid" \
         GIT_COMMITTER_NAME="Template Staging" \
         GIT_COMMITTER_EMAIL="template-staging@example.invalid" \
-        git -C "${CANONICAL_OUTPUT}" commit -q -m "templatize: refresh from ${SOURCE_REVISION}" \
+        git -C "${CANONICAL_OUTPUT}" -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+        commit -q --no-verify --no-gpg-sign -m "templatize: refresh from ${SOURCE_REVISION}" \
         || fail "could not commit template snapshot"
 fi
 ensure_destination_clean

@@ -423,6 +423,15 @@ jobs:
           test -z "$(git -C "${env_output}" status --porcelain --untracked-files=all)"
           git -C "${env_output}" cat-file -e HEAD:copier.yaml
 
+          # Ambient signing configuration must not break the snapshot commit.
+          signing_config="${fixture}/signing.gitconfig"
+          printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /bin/false\n' > "${signing_config}"
+          signed_output="${fixture}/signed-output"
+          GIT_CONFIG_GLOBAL="${signing_config}" "${script}" "${signed_output}"
+          signed_head="$(git -C "${signed_output}" rev-parse HEAD)"
+          GIT_CONFIG_GLOBAL="${signing_config}" "${script}" "${signed_output}"
+          test "$(git -C "${signed_output}" rev-parse HEAD)" = "${signed_head}"
+
           rm -rf -- "${child}" "${child}.templatize.lock"
           "${script}" "${parent}"
           test -z "$(git -C "${parent}" status --porcelain --untracked-files=all)"
