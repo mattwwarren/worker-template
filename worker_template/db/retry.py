@@ -80,4 +80,4 @@ def create_db_retry(
     )
 
 
-db_retry: Callable[[Callable[P, T]], Callable[P, T]] = create_db_retry()
+db_retry = create_db_retry()

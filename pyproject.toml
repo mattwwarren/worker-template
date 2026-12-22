@@ -32,6 +32,7 @@ dev = [
     "filelock>=4.0.3",
     "ruff>=0.16.9",
     "mypy>=2.3.1",
+    "ty==0.0.84",
     "pre-commit>=4.6.0",
 ]
 
@@ -43,6 +44,9 @@ build-backend = "hatchling.build"
 line-length = 119
 target-version = "py314"
 extend-exclude = ["alembic/versions"]
+
+[tool.ty.src]
+exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = [
