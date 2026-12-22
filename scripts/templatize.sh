@@ -273,7 +273,7 @@ fi
 if [[ "${DEST_HAS_GIT}" -eq 0 ]]; then
     validate_locked_ancestors
     is_managed_ancestor "${CURRENT_DIR}"
-    git -c init.templateDir= -C "${CANONICAL_OUTPUT}" init -q || fail "could not initialize template history"
+    git -C "${CANONICAL_OUTPUT}" init -q || fail "could not initialize template history"
     git -C "${CANONICAL_OUTPUT}" config --local templatize.managed true \
         || fail "could not mark template repository as managed"
 fi
