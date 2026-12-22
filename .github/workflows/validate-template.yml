@@ -380,12 +380,19 @@ jobs:
           source_clone="${fixture}/disposable-source"
           git clone --local --no-hardlinks "${root}" "${source_clone}"
           printf 'untracked input preserved\n' > "${source_clone}/untracked-template-input.txt"
+          mkdir -p "${source_clone}/.claude"
+          printf '{"env": {"TOKEN": "fixture"}}\n' > "${source_clone}/.claude/settings.local.json"
+          printf '{}\n' > "${source_clone}/.claude/probe.local.json"
           nested_output="${source_clone}/ordinary/custom/nested"
           "${source_clone}/scripts/templatize.sh" "${nested_output}"
           test "$(git -C "${nested_output}" show HEAD:untracked-template-input.txt)" = 'untracked input preserved'
           nested_listing="$(git -C "${nested_output}" ls-tree -r --name-only HEAD)"
           if grep -Eq '^ordinary/custom/nested(/|$)|\.templatize\.lock' <<<"${nested_listing}"; then
             echo "nested output or sibling lock was copied into its own snapshot" >&2
+            exit 1
+          fi
+          if grep -Eq '^\.claude/.*\.local\.' <<<"${nested_listing}"; then
+            echo "per-user local settings reached the snapshot history" >&2
             exit 1
           fi
           test -z "$(git -C "${nested_output}" status --porcelain --untracked-files=all)"

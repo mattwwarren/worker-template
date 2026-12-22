@@ -226,6 +226,9 @@ EXCLUDE_PATTERNS=(
     ".claude/cw-context.json*"
     ".claude/review-verdict.*"
     ".cw"
+    # Per-user settings can carry secrets and must never enter snapshot history
+    ".claude/settings.local.json"
+    ".claude/*.local.*"
 )
 
 for workspace_parent in /tmp /var/tmp; do
@@ -689,9 +692,21 @@ validate_locked_ancestors
 is_managed_ancestor "${CURRENT_DIR}"
 ensure_destination_clean
 validate_destination_contents || fail "destination contains nested repository or reserved lock data"
+
+# Snapshot history is append-only, so fail closed on secret-bearing files before
+# they can reach the output, independently of the source exclusion list.
+SECRET_PATHS="$(find "${OUTPUT_DIR}" \
+    \( -path '*/.claude/settings*.local.json' -o -name '*.pem' -o -name '*.key' \
+       -o -name '.netrc' -o -name '.npmrc' \) -printf '%P\n')" \
+    || fail "could not scan the transformed template for secret-bearing files"
+[[ -z "${SECRET_PATHS}" ]] || fail "refusing to snapshot secret-bearing files:
+${SECRET_PATHS}"
+
 rsync -a --delete --exclude='/.git/' "${OUTPUT_DIR}/" "${CANONICAL_OUTPUT}/" \
     || fail "could not synchronize validated template into ${CANONICAL_OUTPUT}"
 
+# -f: the snapshot must equal the validated tree. Without it the template's own
+# .gitignore, or a per-user ignore rule, would silently drop template files.
 git -C "${CANONICAL_OUTPUT}" add -f -A || fail "could not stage template snapshot"
 if git -C "${CANONICAL_OUTPUT}" diff --cached --quiet; then
     echo "  Snapshot unchanged; preserving existing HEAD and refs"
