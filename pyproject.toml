@@ -4,10 +4,9 @@ version = "0.1.0"
 description = "A TaskIQ async worker service template"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    # Why: capped below 0.13.0 pending the deferred taskiq 0.13.0 evaluation tracked in issue #25.
-    "taskiq>=0.12.4,<0.13.0",
+    "taskiq>=0.13.0",
     "taskiq-aio-pika>=0.6.0",
-    "taskiq-redis>=1.2.3",
+    "taskiq-redis>=1.2.4",
     "sqlmodel>=0.0.47",
     # Why: SQLAlchemy 2.1 no longer installs greenlet by default; the async engine needs it.
     "sqlalchemy[asyncio]>=2.0.54",
