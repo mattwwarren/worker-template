@@ -184,16 +184,16 @@ jobs:
           }
 
           capture_failure_75() {
-            local output="$1" text rc expected_output
+            local output="$1" busy_component="$2" text rc expected_output
             expected_output="$(realpath -m -- "${output}")"
+            busy_component="$(realpath -m -- "${busy_component}")"
             if text="$(timeout 45 "${script}" "${output}" 2>&1)"; then
               rc=0
             else
               rc=$?
             fi
             test "${rc}" -eq 75 || { printf '%s\n' "${text}" >&2; echo "expected contention exit 75, got ${rc}" >&2; return 1; }
-            grep -F 'BUSY:' <<<"${text}"
-            grep -F "requested output ${expected_output}" <<<"${text}"
+            grep -F "BUSY: busy canonical component ${busy_component}; requested output ${expected_output}" <<<"${text}"
           }
 
           # Parent output wins first; its exclusive directory lock blocks a child.
@@ -207,7 +207,7 @@ jobs:
           run_paused "${parent}" "${case_root}/bin" "${ready_fifo}" "${release_fifo}" "${case_root}/holder.log"
           parent_identity="$(stat -Lc '%d:%i' "${parent}")"
           parent_lock_identity="$(stat -Lc '%d:%i' "${parent}.templatize.lock")"
-          capture_failure_75 "${case_root}/preview/../preview/nested"
+          capture_failure_75 "${case_root}/preview/../preview/nested" "${parent}"
           test ! -e "${child}"
           test ! -e "${child}.templatize.lock"
           test "$(stat -Lc '%d:%i' "${parent}")" = "${parent_identity}"
@@ -256,7 +256,7 @@ jobs:
           run_paused "${child}" "${case_root}/bin" "${ready_fifo}" "${release_fifo}" "${case_root}/holder.log"
           child_identity="$(stat -Lc '%d:%i' "${child}")"
           child_lock_identity="$(stat -Lc '%d:%i' "${child}.templatize.lock")"
-          capture_failure_75 "${parent}"
+          capture_failure_75 "${parent}" "${parent}"
           test ! -e "${parent}/.git"
           test "$(stat -Lc '%d:%i' "${parent}")" = "${parent_identity}"
           test "$(stat -Lc '%d:%i' "${child}")" = "${child_identity}"
