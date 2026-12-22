@@ -20,6 +20,7 @@ on:
     branches: [main]
     paths:
       - 'copier.yaml'
+      - '{{_copier_conf.answers_file}}.jinja'
       - '_tasks.py'
       - 'scripts/templatize.sh'
       - 'worker_template/**'
@@ -55,7 +56,339 @@ jobs:
       - name: Run templatize script
         run: |
           chmod +x ./scripts/templatize.sh
-          ./scripts/templatize.sh .templatized
+          ./scripts/templatize.sh "${GITHUB_WORKSPACE}/.templatized"
+
+      - name: Verify persistent snapshots and in-tree isolation
+        run: |
+          set -euo pipefail
+          root="${GITHUB_WORKSPACE}"
+          script="${root}/scripts/templatize.sh"
+          default_output="${root}/.templatized"
+          preview_output="${root}/preview"
+
+          default_head="$(git -C "${default_output}" rev-parse HEAD)"
+          pristine_tree="$(git -C "${default_output}" rev-parse 'HEAD^{tree}')"
+          "${script}" "${default_output}"
+          test "$(git -C "${default_output}" rev-parse HEAD)" = "${default_head}"
+          test "$(git -C "${default_output}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
+
+          "${script}" "${preview_output}"
+          preview_head="$(git -C "${preview_output}" rev-parse HEAD)"
+          test "$(git -C "${preview_output}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
+          "${script}" "${default_output}"
+          "${script}" "${preview_output}"
+
+          for output in "${default_output}" "${preview_output}"; do
+            test -z "$(git -C "${output}" status --porcelain --untracked-files=all)"
+            test "$(git -C "${output}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
+            if git -C "${output}" ls-tree -r --name-only HEAD | rg -q '^(\.templatized|preview)(/|$)'; then
+              echo "staging output contains another staging path: ${output}" >&2
+              exit 1
+            fi
+            test ! -e "${output}/.templatized"
+            test ! -e "${output}/preview"
+            if find "${output}" -mindepth 1 -type d -name '*.templatize.lock' -print -quit | rg -q .; then
+              echo "staging lock directory copied into ${output}" >&2
+              exit 1
+            fi
+          done
+          test "$(git -C "${default_output}" rev-parse HEAD)" = "${default_head}"
+          test "$(git -C "${preview_output}" rev-parse HEAD)" = "${preview_head}"
+
+          run_while_other_output_is_locked() {
+            local target="$1" other="$2" other_name="$3" marker="$4"
+            local target_head target_tree
+            target_head="$(git -C "${target}" rev-parse HEAD)"
+            target_tree="$(git -C "${target}" rev-parse 'HEAD^{tree}')"
+            exec 9<"${other}.templatize.lock"
+            flock -x 9
+            printf 'in-progress staging marker\n' > "${other}/${marker}"
+            bash -c 'exec 9<&-; timeout 45 "$1" "$2"' _ "${script}" "${target}"
+            test "$(git -C "${target}" rev-parse HEAD)" = "${target_head}"
+            test "$(git -C "${target}" rev-parse 'HEAD^{tree}')" = "${target_tree}"
+            test ! -e "${target}/${other_name}"
+            test ! -e "${target}/${other_name}/${marker}"
+            rm -f -- "${other}/${marker}"
+            exec 9<&-
+            test -z "$(git -C "${other}" status --porcelain --untracked-files=all)"
+          }
+          cleanup() {
+            rm -f -- "${preview_output}/.active-sync-marker" "${default_output}/.active-sync-marker"
+            exec 9<&- 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          run_while_other_output_is_locked "${default_output}" "${preview_output}" preview .active-sync-marker
+          run_while_other_output_is_locked "${preview_output}" "${default_output}" .templatized .active-sync-marker
+          trap - EXIT
+          test -z "$(git -C "${default_output}" status --porcelain --untracked-files=all)"
+          test -z "$(git -C "${preview_output}" status --porcelain --untracked-files=all)"
+
+      - name: Verify overlapping output initialization is guarded
+        run: |
+          set -euo pipefail
+          root="${GITHUB_WORKSPACE}"
+          script="${root}/scripts/templatize.sh"
+          real_git="$(command -v git)"
+          fixture="$(mktemp -d /tmp/templatize-overlap.XXXXXXXX)"
+          holder=""
+          ready_fd=""
+          release_fd=""
+          finish_holder() {
+            if [[ -n "${holder}" ]]; then
+              printf 'release\n' >&8 2>/dev/null || true
+              wait "${holder}" 2>/dev/null || true
+              holder=""
+            fi
+            exec 7<&- 2>/dev/null || true
+            exec 8<&- 2>/dev/null || true
+          }
+          cleanup() {
+            finish_holder
+            rm -rf -- "${fixture}"
+          }
+          trap cleanup EXIT
+
+          make_git_pause_wrapper() {
+            local bin="$1" ready_fifo="$2" release_fifo="$3"
+            mkdir -p "${bin}"
+            cat > "${bin}/git" <<'WRAPPER'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            if [[ "${argument}" == init && "${TEMPLATIZE_PAUSE_INIT:-0}" == 1 ]]; then
+              printf 'ready\n' > "${TEMPLATIZE_READY_FIFO}"
+              IFS= read -r _ < "${TEMPLATIZE_RELEASE_FIFO}"
+              break
+            fi
+          done
+          exec "${TEMPLATIZE_REAL_GIT}" "$@"
+          WRAPPER
+            chmod +x "${bin}/git"
+          }
+
+          run_paused() {
+            local output="$1" bin="$2" ready_fifo="$3" release_fifo="$4" log="$5" ready
+            mkfifo "${ready_fifo}" "${release_fifo}"
+            exec 7<>"${ready_fifo}"
+            exec 8<>"${release_fifo}"
+            PATH="${bin}:${PATH}" TEMPLATIZE_PAUSE_INIT=1 TEMPLATIZE_READY_FIFO="${ready_fifo}" \
+              TEMPLATIZE_RELEASE_FIFO="${release_fifo}" TEMPLATIZE_REAL_GIT="${real_git}" \
+              timeout 120 "${script}" "${output}" >"${log}" 2>&1 &
+            holder=$!
+            if ! IFS= read -r -t 45 -u 7 ready || [[ "${ready}" != ready ]]; then
+              cat "${log}" >&2 || true
+              echo "timed out waiting for staging git init barrier" >&2
+              return 1
+            fi
+          }
+
+          capture_failure_75() {
+            local output="$1" text rc expected_output
+            expected_output="$(realpath -m -- "${output}")"
+            if text="$(timeout 45 "${script}" "${output}" 2>&1)"; then
+              rc=0
+            else
+              rc=$?
+            fi
+            test "${rc}" -eq 75 || { printf '%s\n' "${text}" >&2; echo "expected contention exit 75, got ${rc}" >&2; return 1; }
+            printf '%s\n' "${text}" | rg -F 'BUSY:'
+            printf '%s\n' "${text}" | rg -F "requested output ${expected_output}"
+          }
+
+          # Parent output wins first; its exclusive directory lock blocks a child.
+          case_root="${fixture}/parent-first"
+          mkdir -p "${case_root}/bin"
+          ready_fifo="${case_root}/ready"
+          release_fifo="${case_root}/release"
+          make_git_pause_wrapper "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+          parent="${case_root}/preview"
+          child="${parent}/nested"
+          run_paused "${parent}" "${case_root}/bin" "${ready_fifo}" "${release_fifo}" "${case_root}/holder.log"
+          parent_identity="$(stat -Lc '%d:%i' "${parent}")"
+          parent_lock_identity="$(stat -Lc '%d:%i' "${parent}.templatize.lock")"
+          capture_failure_75 "${case_root}/preview/../preview/nested"
+          test ! -e "${child}"
+          test ! -e "${child}.templatize.lock"
+          test "$(stat -Lc '%d:%i' "${parent}")" = "${parent_identity}"
+          test "$(stat -Lc '%d:%i' "${parent}.templatize.lock")" = "${parent_lock_identity}"
+          sibling="${case_root}/independent"
+          "${script}" "${sibling}"
+          sibling_head="$(git -C "${sibling}" rev-parse HEAD)"
+          sibling_tree="$(git -C "${sibling}" rev-parse 'HEAD^{tree}')"
+          sibling_refs="$(git -C "${sibling}" show-ref)"
+          printf 'release\n' >&8
+          wait "${holder}"
+          holder=""
+          parent_head="$(git -C "${parent}" rev-parse HEAD)"
+          parent_tree="$(git -C "${parent}" rev-parse 'HEAD^{tree}')"
+          parent_refs="$(git -C "${parent}" show-ref)"
+          test -z "$(git -C "${parent}" status --porcelain --untracked-files=all)"
+          if text="$(timeout 45 "${script}" "${child}" 2>&1)"; then
+            echo "managed parent unexpectedly allowed nested child" >&2
+            exit 1
+          fi
+          printf '%s\n' "${text}" | rg -F 'managed staging repository'
+          test ! -e "${child}"
+          test ! -e "${child}.templatize.lock"
+          test "$(git -C "${parent}" rev-parse HEAD)" = "${parent_head}"
+          test "$(git -C "${parent}" rev-parse 'HEAD^{tree}')" = "${parent_tree}"
+          test "$(git -C "${parent}" show-ref)" = "${parent_refs}"
+          test "$(git -C "${sibling}" rev-parse HEAD)" = "${sibling_head}"
+          test "$(git -C "${sibling}" rev-parse 'HEAD^{tree}')" = "${sibling_tree}"
+          test "$(git -C "${sibling}" show-ref)" = "${sibling_refs}"
+          test -z "$(git -C "${sibling}" status --porcelain --untracked-files=all)"
+
+          finish_holder
+          rm -rf -- "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+
+          # Child output wins first; its shared ancestor lock blocks the parent.
+          case_root="${fixture}/child-first"
+          mkdir -p "${case_root}/bin" "${case_root}/preview"
+          parent="${case_root}/preview"
+          child="${parent}/nested"
+          mkdir "${parent}.templatize.lock"
+          parent_identity="$(stat -Lc '%d:%i' "${parent}")"
+          parent_lock_identity="$(stat -Lc '%d:%i' "${parent}.templatize.lock")"
+          ready_fifo="${case_root}/ready"
+          release_fifo="${case_root}/release"
+          make_git_pause_wrapper "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+          run_paused "${child}" "${case_root}/bin" "${ready_fifo}" "${release_fifo}" "${case_root}/holder.log"
+          child_identity="$(stat -Lc '%d:%i' "${child}")"
+          child_lock_identity="$(stat -Lc '%d:%i' "${child}.templatize.lock")"
+          capture_failure_75 "${parent}"
+          test ! -e "${parent}/.git"
+          test "$(stat -Lc '%d:%i' "${parent}")" = "${parent_identity}"
+          test "$(stat -Lc '%d:%i' "${child}")" = "${child_identity}"
+          test "$(stat -Lc '%d:%i' "${child}.templatize.lock")" = "${child_lock_identity}"
+          test "$(stat -Lc '%d:%i' "${parent}.templatize.lock")" = "${parent_lock_identity}"
+          other="${parent}/other"
+          "${script}" "${other}"
+          other_tree="$(git -C "${other}" rev-parse 'HEAD^{tree}')"
+          printf 'release\n' >&8
+          wait "${holder}"
+          holder=""
+          child_head="$(git -C "${child}" rev-parse HEAD)"
+          child_tree="$(git -C "${child}" rev-parse 'HEAD^{tree}')"
+          child_refs="$(git -C "${child}" show-ref)"
+          child_git_identity="$(stat -Lc '%d:%i' "${child}/.git")"
+          child_lock_identity="$(stat -Lc '%d:%i' "${child}.templatize.lock")"
+          other_head="$(git -C "${other}" rev-parse HEAD)"
+          other_git_identity="$(stat -Lc '%d:%i' "${other}/.git")"
+          other_lock_identity="$(stat -Lc '%d:%i' "${other}.templatize.lock")"
+          other_refs="$(git -C "${other}" show-ref)"
+          test -z "$(git -C "${child}" status --porcelain --untracked-files=all)"
+          test -z "$(git -C "${other}" status --porcelain --untracked-files=all)"
+          if text="$(timeout 45 "${script}" "${parent}" 2>&1)"; then
+            echo "nonempty unversioned parent unexpectedly accepted" >&2
+            exit 1
+          fi
+          printf '%s\n' "${text}" | rg -F 'nonempty unversioned output'
+          test ! -e "${parent}/.git"
+          test "$(git -C "${child}" rev-parse HEAD)" = "${child_head}"
+          test "$(git -C "${child}" rev-parse 'HEAD^{tree}')" = "${child_tree}"
+          test "$(git -C "${child}" show-ref)" = "${child_refs}"
+          test "$(git -C "${other}" rev-parse HEAD)" = "${other_head}"
+          test "$(git -C "${other}" rev-parse 'HEAD^{tree}')" = "${other_tree}"
+          test "$(git -C "${other}" show-ref)" = "${other_refs}"
+          test "$(stat -Lc '%d:%i' "${child}")" = "${child_identity}"
+          test "$(stat -Lc '%d:%i' "${child}.templatize.lock")" = "${child_lock_identity}"
+          test "$(stat -Lc '%d:%i' "${parent}.templatize.lock")" = "${parent_lock_identity}"
+          test "$(stat -Lc '%d:%i' "${child}/.git")" = "${child_git_identity}"
+          test "$(stat -Lc '%d:%i' "${other}/.git")" = "${other_git_identity}"
+          test "$(stat -Lc '%d:%i' "${other}.templatize.lock")" = "${other_lock_identity}"
+          "${script}" "${child}"
+          "${script}" "${other}"
+
+          finish_holder
+          rm -rf -- "${case_root}/bin" "${ready_fifo}" "${release_fifo}"
+
+          # An already-present nested repository and lock must be detected before deletion.
+          case_root="${fixture}/nested-layout"
+          mkdir -p "${case_root}"
+          parent="${case_root}/managed-parent"
+          child="${parent}/child"
+          "${script}" "${parent}"
+          mkdir -p "${child}"
+          git -C "${child}" init -q
+          git -C "${child}" config --local templatize.managed true
+          printf 'nested fixture\n' > "${child}/file.txt"
+          git -C "${child}" add -A
+          git -C "${child}" -c user.name='Template Test' -c user.email='template-test@example.invalid' commit -q -m nested
+          mkdir "${child}.templatize.lock"
+          printf '/child/\n/child.templatize.lock/\n' >> "${parent}/.git/info/exclude"
+          parent_head="$(git -C "${parent}" rev-parse HEAD)"
+          parent_tree="$(git -C "${parent}" rev-parse 'HEAD^{tree}')"
+          parent_refs="$(git -C "${parent}" show-ref)"
+          parent_status="$(git -C "${parent}" status --porcelain --untracked-files=all)"
+          child_head="$(git -C "${child}" rev-parse HEAD)"
+          child_tree="$(git -C "${child}" rev-parse 'HEAD^{tree}')"
+          child_refs="$(git -C "${child}" show-ref)"
+          child_status="$(git -C "${child}" status --porcelain --untracked-files=all)"
+          parent_git_identity="$(stat -Lc '%d:%i' "${parent}/.git")"
+          parent_lock_identity="$(stat -Lc '%d:%i' "${parent}.templatize.lock")"
+          child_git_identity="$(stat -Lc '%d:%i' "${child}/.git")"
+          child_lock_identity="$(stat -Lc '%d:%i' "${child}.templatize.lock")"
+          test -z "${parent_status}"
+          if text="$(timeout 45 "${script}" "${parent}" 2>&1)"; then
+            echo "managed parent with nested repository unexpectedly refreshed" >&2
+            exit 1
+          fi
+          printf '%s\n' "${text}" | rg -e 'nested Git metadata|reserved staging lock directory'
+          if text="$(timeout 45 "${script}" "${child}" 2>&1)"; then
+            echo "nested child under managed parent unexpectedly refreshed" >&2
+            exit 1
+          fi
+          printf '%s\n' "${text}" | rg -F 'managed staging repository'
+          test "$(git -C "${parent}" rev-parse HEAD)" = "${parent_head}"
+          test "$(git -C "${parent}" rev-parse 'HEAD^{tree}')" = "${parent_tree}"
+          test "$(git -C "${parent}" show-ref)" = "${parent_refs}"
+          test "$(git -C "${parent}" status --porcelain --untracked-files=all)" = "${parent_status}"
+          test "$(git -C "${child}" rev-parse HEAD)" = "${child_head}"
+          test "$(git -C "${child}" rev-parse 'HEAD^{tree}')" = "${child_tree}"
+          test "$(git -C "${child}" status --porcelain --untracked-files=all)" = "${child_status}"
+          test "$(stat -Lc '%d:%i' "${parent}/.git")" = "${parent_git_identity}"
+          test "$(stat -Lc '%d:%i' "${parent}.templatize.lock")" = "${parent_lock_identity}"
+          test "$(stat -Lc '%d:%i' "${child}/.git")" = "${child_git_identity}"
+          test "$(stat -Lc '%d:%i' "${child}.templatize.lock")" = "${child_lock_identity}"
+
+          # Unrelated repositories are never adopted, and failed refresh releases all locks.
+          unrelated="${fixture}/unrelated-repository"
+          mkdir -p "${unrelated}"
+          git -C "${unrelated}" init -q
+          printf 'unrelated repository\n' > "${unrelated}/file.txt"
+          git -C "${unrelated}" add -A
+          git -C "${unrelated}" -c user.name='Template Test' -c user.email='template-test@example.invalid' \
+            commit -q -m unrelated
+          unrelated_head="$(git -C "${unrelated}" rev-parse HEAD)"
+          unrelated_tree="$(git -C "${unrelated}" rev-parse 'HEAD^{tree}')"
+          unrelated_refs="$(git -C "${unrelated}" show-ref)"
+          unrelated_status="$(git -C "${unrelated}" status --porcelain --untracked-files=all)"
+          unrelated_git_identity="$(stat -Lc '%d:%i' "${unrelated}/.git")"
+          if text="$(timeout 45 "${script}" "${unrelated}" 2>&1)"; then
+            echo "unrelated Git repository unexpectedly accepted" >&2
+            exit 1
+          fi
+          printf '%s\n' "${text}" | rg -F 'refusing unrelated Git repository'
+          test "$(git -C "${unrelated}" rev-parse HEAD)" = "${unrelated_head}"
+          test "$(git -C "${unrelated}" rev-parse 'HEAD^{tree}')" = "${unrelated_tree}"
+          test "$(git -C "${unrelated}" show-ref)" = "${unrelated_refs}"
+          test "$(git -C "${unrelated}" status --porcelain --untracked-files=all)" = "${unrelated_status}"
+          test "$(stat -Lc '%d:%i' "${unrelated}/.git")" = "${unrelated_git_identity}"
+
+          # An ordinary untracked source file survives a nested custom staging output.
+          source_clone="${fixture}/disposable-source"
+          git clone --local --no-hardlinks "${root}" "${source_clone}"
+          printf 'untracked input preserved\n' > "${source_clone}/untracked-template-input.txt"
+          nested_output="${source_clone}/ordinary/custom/nested"
+          "${source_clone}/scripts/templatize.sh" "${nested_output}"
+          test "$(git -C "${nested_output}" show HEAD:untracked-template-input.txt)" = 'untracked input preserved'
+          if git -C "${nested_output}" ls-tree -r --name-only HEAD | rg -q '^ordinary/custom/nested(/|$)|\.templatize\.lock'; then
+            echo "nested output or sibling lock was copied into its own snapshot" >&2
+            exit 1
+          fi
+          test -z "$(git -C "${nested_output}" status --porcelain --untracked-files=all)"
+          rm -rf -- "${child}" "${child}.templatize.lock"
+          "${script}" "${parent}"
+          test -z "$(git -C "${parent}" status --porcelain --untracked-files=all)"
 
       - name: Source lockfile excluded from staging
         run: test ! -e .templatized/uv.lock
@@ -65,10 +398,46 @@ jobs:
 
       - name: Generate project (${{ matrix.name }})
         run: |
-          copier copy .templatized /tmp/test-project \
-            --defaults --trust \
+          copier copy --trust --defaults --vcs-ref=HEAD "${GITHUB_WORKSPACE}/.templatized" /tmp/test-project \
             --data project_name="Test Project" \
             ${{ matrix.data_args }}
+
+      - name: Verify generated Copier answers
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          uv run --no-project --with pyyaml python - /tmp/test-project "${GITHUB_WORKSPACE}/.templatized" "${MATRIX_NAME}" <<'PY'
+          import pathlib
+          import subprocess
+          import sys
+
+          import yaml
+
+          destination = pathlib.Path(sys.argv[1]).resolve()
+          source = pathlib.Path(sys.argv[2]).resolve()
+          matrix_name = sys.argv[3]
+          answer_files = list(destination.rglob(".copier-answers.yml"))
+          assert len(answer_files) == 1, f"expected one answers file, got {answer_files}"
+          assert not (destination / ".git").exists(), "template Git metadata reached generated project"
+          assert not list(destination.rglob("*.jinja")), "unrendered Jinja filename reached generated project"
+          assert not list(destination.rglob("*.templatize.lock")), "staging lock directory reached generated project"
+          answers = yaml.safe_load(answer_files[0].read_text())
+          assert answers["_src_path"] == str(source), answers
+          revision = answers["_commit"]
+          assert isinstance(revision, str) and revision.strip(), answers
+          resolved = subprocess.check_output(
+              ["git", "-C", str(source), "rev-parse", "--verify", f"{revision}^{{commit}}"], text=True
+          ).strip()
+          staged_head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+          assert resolved == staged_head, (revision, resolved, staged_head)
+          expected_scheduler = matrix_name != "no-scheduler"
+          assert answers["project_name"] == "Test Project", answers
+          assert answers["project_slug"] == "test_project", answers
+          assert answers["description"] == "A TaskIQ async worker service", answers
+          assert type(answers["port"]) is int and answers["port"] == 8080, answers
+          assert type(answers["enable_scheduler"]) is bool
+          assert answers["enable_scheduler"] is expected_scheduler, answers
+          PY
 
       - name: Scheduler subsystem excluded
         if: matrix.name == 'no-scheduler'
@@ -105,6 +474,184 @@ jobs:
 
       - name: Build Docker image
         run: cd /tmp/test-project && docker build -t test:latest .
+
+      - name: Update a tagged generated project to current template
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          root="${GITHUB_WORKSPACE}"
+          script="${root}/scripts/templatize.sh"
+          stage="${root}/.templatized"
+          preview="${root}/preview"
+          tagged_project="/tmp/test-project-tagged"
+          fixture="$(mktemp -d /tmp/templatize-tagged.XXXXXXXX)"
+          absent_parent="$(mktemp -d /tmp/templatize-absent.XXXXXXXX)"
+          absent_output="${absent_parent}/not-created"
+          cleanup() {
+            rm -rf -- "${fixture}" "${absent_parent}"
+          }
+          trap cleanup EXIT
+          pristine_tree="$(git -C "${stage}" rev-parse 'HEAD^{tree}')"
+          preview_head="$(git -C "${preview}" rev-parse HEAD)"
+          preview_tree="$(git -C "${preview}" rev-parse 'HEAD^{tree}')"
+          marker='TEMPLATE_TAGGED_BASELINE_FOR_UPDATE_TEST'
+          test -z "$(git -C "${stage}" status --porcelain --untracked-files=all)"
+
+          printf '\n%s\n' "${marker}" >> "${stage}/README.md"
+          git -C "${stage}" add README.md
+          GIT_AUTHOR_NAME='Template Test' GIT_AUTHOR_EMAIL='template-test@example.invalid' \
+            GIT_COMMITTER_NAME='Template Test' GIT_COMMITTER_EMAIL='template-test@example.invalid' \
+            git -C "${stage}" commit -q -m 'test: create tagged Copier baseline'
+          git -C "${stage}" tag v0.1.0
+          tag_commit="$(git -C "${stage}" rev-parse 'v0.1.0^{commit}')"
+
+          copier copy --trust --defaults --vcs-ref=v0.1.0 "${stage}" "${tagged_project}" \
+            --data project_name="Test Project" \
+            --data port=8081 \
+            ${{ matrix.data_args }}
+          uv run --no-project --with pyyaml python - "${tagged_project}" "${stage}" "${tag_commit}" "${MATRIX_NAME}" <<'PY'
+          import pathlib
+          import subprocess
+          import sys
+
+          import yaml
+
+          destination = pathlib.Path(sys.argv[1]).resolve()
+          source = pathlib.Path(sys.argv[2]).resolve()
+          expected_revision = sys.argv[3]
+          matrix_name = sys.argv[4]
+          answer_files = list(destination.rglob(".copier-answers.yml"))
+          assert len(answer_files) == 1, answer_files
+          assert not (destination / ".git").exists(), "source Git metadata copied into generated project"
+          assert not list(destination.rglob("*.templatize.lock")), "staging lock directory copied into project"
+          answers = yaml.safe_load(answer_files[0].read_text())
+          assert answers["_src_path"] == str(source), answers
+          assert answers["_commit"], answers
+          resolved = subprocess.check_output(
+              ["git", "-C", str(source), "rev-parse", "--verify", f"{answers['_commit']}^{{commit}}"], text=True
+          ).strip()
+          assert resolved == expected_revision, (answers, resolved, expected_revision)
+          assert answers["project_name"] == "Test Project", answers
+          assert answers["project_slug"] == "test_project", answers
+          assert answers["description"] == "A TaskIQ async worker service", answers
+          assert type(answers["port"]) is int and answers["port"] == 8081, answers
+          assert type(answers["enable_scheduler"]) is bool
+          assert answers["enable_scheduler"] is (matrix_name != "no-scheduler"), answers
+          assert "TEMPLATE_TAGGED_BASELINE_FOR_UPDATE_TEST" in (destination / "README.md").read_text()
+          PY
+
+          git -C "${tagged_project}" init -q
+          git -C "${tagged_project}" add -A
+          git -C "${tagged_project}" -c user.name='Template Test' -c user.email='template-test@example.invalid' \
+            commit -q -m 'test: record generated Copier baseline'
+          test -z "$(git -C "${tagged_project}" status --porcelain --untracked-files=all)"
+          cp "${stage}/README.md" "${fixture}/staged-readme.before"
+          stage_head="$(git -C "${stage}" rev-parse HEAD)"
+          stage_tree="$(git -C "${stage}" rev-parse 'HEAD^{tree}')"
+          refs_before="$(git -C "${stage}" show-ref)"
+          tag_before="$(git -C "${stage}" rev-parse 'v0.1.0^{commit}')"
+          lock_identity="$(stat -Lc '%d:%i' "${stage}.templatize.lock")"
+          status_before="$(git -C "${stage}" status --porcelain --untracked-files=all)"
+
+          exec 9<"${stage}.templatize.lock"
+          flock -x 9
+          if contention="$(bash -c 'exec 9<&- 10<&-; timeout 45 "$1" "$2"' _ "${script}" "${root}/scripts/../.templatized" 2>&1)"; then
+            echo "same-path staging contention unexpectedly succeeded" >&2
+            exit 1
+          else
+            contention_rc=$?
+          fi
+          test "${contention_rc}" -eq 75
+          printf '%s\n' "${contention}" | rg -F 'BUSY:'
+          printf '%s\n' "${contention}" | rg -F "requested output ${stage}"
+          test "$(git -C "${stage}" rev-parse HEAD)" = "${stage_head}"
+          test "$(git -C "${stage}" rev-parse 'HEAD^{tree}')" = "${stage_tree}"
+          test "$(git -C "${stage}" show-ref)" = "${refs_before}"
+          test "$(git -C "${stage}" rev-parse 'v0.1.0^{commit}')" = "${tag_before}"
+          test "$(stat -Lc '%d:%i' "${stage}.templatize.lock")" = "${lock_identity}"
+          cmp "${stage}/README.md" "${fixture}/staged-readme.before"
+          test "$(git -C "${stage}" status --porcelain --untracked-files=all)" = "${status_before}"
+          test -z "$(git -C "${stage}" diff --cached --name-only)"
+          test -z "$(git -C "${stage}" diff --name-only)"
+
+          mkdir "${absent_output}.templatize.lock"
+          absent_lock_identity="$(stat -Lc '%d:%i' "${absent_output}.templatize.lock")"
+          exec 10<"${absent_output}.templatize.lock"
+          flock -x 10
+          if absent_contention="$(bash -c 'exec 9<&- 10<&-; timeout 45 "$1" "$2"' _ "${script}" "${absent_output}" 2>&1)"; then
+            echo "absent-output contention unexpectedly succeeded" >&2
+            exit 1
+          else
+            absent_rc=$?
+          fi
+          test "${absent_rc}" -eq 75
+          printf '%s\n' "${absent_contention}" | rg -F "requested output ${absent_output}"
+          test ! -e "${absent_output}"
+          test "$(stat -Lc '%d:%i' "${absent_output}.templatize.lock")" = "${absent_lock_identity}"
+          test -z "$(find "${absent_output}.templatize.lock" -mindepth 1 -print -quit)"
+          exec 10<&-
+          exec 9<&-
+
+          "${script}" "${stage}"
+          test "$(git -C "${stage}" rev-parse 'HEAD^{tree}')" = "${pristine_tree}"
+          git -C "${stage}" merge-base --is-ancestor v0.1.0 HEAD
+          test "$(git -C "${stage}" rev-parse 'v0.1.0^{commit}')" = "${tag_commit}"
+          ! grep -Fq "${marker}" "${stage}/README.md"
+          test -z "$(git -C "${stage}" status --porcelain --untracked-files=all)"
+          test "$(git -C "${preview}" rev-parse HEAD)" = "${preview_head}"
+          test "$(git -C "${preview}" rev-parse 'HEAD^{tree}')" = "${preview_tree}"
+          test -z "$(git -C "${preview}" status --porcelain --untracked-files=all)"
+
+          old_answers="$(uv run --no-project --with pyyaml python - "${tagged_project}" <<'PY'
+          import pathlib
+          import sys
+          import yaml
+          path = pathlib.Path(sys.argv[1]).resolve() / ".copier-answers.yml"
+          print(yaml.safe_dump(yaml.safe_load(path.read_text()), sort_keys=True))
+          PY
+          )"
+          (cd "${tagged_project}" && copier update --trust --defaults --vcs-ref=HEAD)
+          new_answers="$(uv run --no-project --with pyyaml python - "${tagged_project}" <<'PY'
+          import pathlib
+          import sys
+          import yaml
+          path = pathlib.Path(sys.argv[1]).resolve() / ".copier-answers.yml"
+          print(yaml.safe_dump(yaml.safe_load(path.read_text()), sort_keys=True))
+          PY
+          )"
+          uv run --no-project --with pyyaml python - "${old_answers}" "${new_answers}" "${stage}" <<'PY'
+          import subprocess
+          import sys
+
+          import yaml
+
+          before = yaml.safe_load(sys.argv[1])
+          after = yaml.safe_load(sys.argv[2])
+          source = sys.argv[3]
+          assert after["_src_path"] == before["_src_path"]
+          assert after["_commit"] != before["_commit"], (before, after)
+          for key in ("project_name", "project_slug", "description", "port", "enable_scheduler"):
+              assert after[key] == before[key], (key, before, after)
+          resolved = subprocess.check_output(
+              ["git", "-C", source, "rev-parse", "--verify", f"{after['_commit']}^{{commit}}"], text=True
+          ).strip()
+          head = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+          assert resolved == head, (after["_commit"], resolved, head)
+          PY
+          ! grep -Fq "${marker}" "${tagged_project}/README.md"
+          test -z "$(git -C "${tagged_project}" ls-files -u)"
+          if rg -n --hidden --glob '!.git/**' '^(<<<<<<< |=======$|>>>>>>> )' "${tagged_project}"; then
+            echo "merge conflict marker found after Copier update" >&2
+            exit 1
+          fi
+          if find "${tagged_project}" -type f -name '*.rej' -print -quit | rg -q .; then
+            echo "reject file found after Copier update" >&2
+            exit 1
+          fi
+          cd "${tagged_project}"
+          uv sync
+          TASKIQ_ENV=test uv run pytest -o addopts= test_project/tests/integration/test_worker_lifecycle.py
 
       - name: Summary
         if: always()
