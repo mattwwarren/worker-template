@@ -534,7 +534,7 @@ jobs:
       - name: Check generated project output
         run: |
           set -euo pipefail
-          cd /tmp/test-project
+          cd "${GENERATED_DIR}"
 
           path_list="$(mktemp)"
           file_list="$(mktemp)"
@@ -593,6 +593,10 @@ jobs:
             "template-only:"
           )
           while IFS= read -r -d '' path; do
+            # Why: Copier records the staged source path (.templatized) in its answers file.
+            if [[ "$path" == ./.copier-answers.yml ]]; then
+              continue
+            fi
             for forbidden in "${forbidden_strings[@]}"; do
               if matches="$(grep -nF -I -- "$forbidden" "$path")"; then
                 while IFS= read -r match; do
