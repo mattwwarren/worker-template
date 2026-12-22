@@ -520,6 +520,11 @@ jobs:
           generated_root="$(git -C "${GENERATED_DIR}" rev-parse --show-toplevel)"
           test "${generated_root}" = "$(realpath "${GENERATED_DIR}")"
           test -z "$(git -C "${GENERATED_DIR}" remote)"
+          for root in "${GITHUB_WORKSPACE}" "${GENERATED_DIR}"; do
+            for path in .coverage.host.pid1.abc .coverage coverage.json; do
+              git -C "$root" -c core.excludesFile=/dev/null check-ignore -v -- "$path"
+            done
+          done
 
       - name: Scheduler subsystem excluded
         if: matrix.name == 'no-scheduler'
