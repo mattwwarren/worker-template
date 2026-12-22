@@ -653,7 +653,7 @@ jobs:
           fi
           test -z "$(git -C "${tagged_project}" ls-files -u)"
           conflict_rc=0
-          grep -rEn --exclude-dir=.git '^(<<<<<<< |=======$|>>>>>>> )' "${tagged_project}" || conflict_rc=$?
+          grep -rEn --exclude-dir=.git --exclude-dir=.venv '^(<<<<<<< |=======$|>>>>>>> )' "${tagged_project}" || conflict_rc=$?
           if [[ "${conflict_rc}" -eq 0 ]]; then
             echo "merge conflict marker found after Copier update" >&2
             exit 1
