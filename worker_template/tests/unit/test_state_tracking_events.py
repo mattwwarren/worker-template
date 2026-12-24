@@ -78,6 +78,7 @@ class TestEmitStatusEvent:
             assert call_args[0][0] == tenant_id
             assert call_args[0][1] == TASK_STATUS_CHANGED
             event_data = call_args[0][2]
+            assert event_data.type == TASK_STATUS_CHANGED == call_args[0][1]
             assert event_data.task_id == task_id
             assert event_data.status == TaskStatus.RUNNING.value
 
@@ -105,6 +106,7 @@ class TestEmitStatusEvent:
             assert call_args[0][0] == tenant_id
             assert call_args[0][1] == TASK_COMPLETED
             event_data = call_args[0][2]
+            assert event_data.type == TASK_COMPLETED == call_args[0][1]
             assert event_data.task_id == task_id
 
     async def test_emits_failed_event(self, middleware: StateTrackingMiddleware) -> None:
@@ -131,6 +133,7 @@ class TestEmitStatusEvent:
             assert call_args[0][0] == tenant_id
             assert call_args[0][1] == TASK_FAILED
             event_data = call_args[0][2]
+            assert event_data.type == TASK_FAILED == call_args[0][1]
             assert event_data.task_id == task_id
             assert event_data.error_detail == "Something broke"
 
@@ -218,6 +221,8 @@ class TestPreExecuteEmit:
             call_args = mock_emit.call_args
             assert call_args[0][0] == tenant_id
             assert call_args[0][1] == TASK_STATUS_CHANGED
+            event_data = call_args[0][2]
+            assert event_data.type == TASK_STATUS_CHANGED == call_args[0][1]
 
 
 class TestPostExecuteEmit:
@@ -252,6 +257,8 @@ class TestPostExecuteEmit:
             mock_emit.assert_awaited_once()
             call_args = mock_emit.call_args
             assert call_args[0][1] == TASK_COMPLETED
+            event_data = call_args[0][2]
+            assert event_data.type == TASK_COMPLETED == call_args[0][1]
 
     async def test_emits_failed_on_error(self, middleware: StateTrackingMiddleware) -> None:
         """post_execute emits TASK_FAILED event on error."""
@@ -278,6 +285,8 @@ class TestPostExecuteEmit:
             mock_emit.assert_awaited_once()
             call_args = mock_emit.call_args
             assert call_args[0][1] == TASK_FAILED
+            event_data = call_args[0][2]
+            assert event_data.type == TASK_FAILED == call_args[0][1]
 
 
 class TestExtractTenantId:

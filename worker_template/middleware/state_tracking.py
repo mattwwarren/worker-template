@@ -450,6 +450,7 @@ class StateTrackingMiddleware(TaskiqMiddleware):
         try:
             if status == TaskStatus.COMPLETED:
                 event_data = TaskCompletedEvent(
+                    type=TASK_COMPLETED,
                     task_id=task_execution_id,
                     task_name=task_name,
                     tenant_id=tenant_id,
@@ -457,6 +458,7 @@ class StateTrackingMiddleware(TaskiqMiddleware):
                 await emit_task_event(tenant_id, TASK_COMPLETED, event_data)
             elif status == TaskStatus.FAILED:
                 event_data_failed = TaskFailedEvent(
+                    type=TASK_FAILED,
                     task_id=task_execution_id,
                     task_name=task_name,
                     error_detail=error_detail,
@@ -465,6 +467,7 @@ class StateTrackingMiddleware(TaskiqMiddleware):
                 await emit_task_event(tenant_id, TASK_FAILED, event_data_failed)
             else:
                 event_data_status = TaskStatusEvent(
+                    type=TASK_STATUS_CHANGED,
                     task_id=task_execution_id,
                     task_name=task_name,
                     status=status.value,

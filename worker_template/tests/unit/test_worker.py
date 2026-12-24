@@ -58,7 +58,13 @@ class TestWorkerProcessLifecycle:
             published.append(data)
 
         tenant_id = uuid4()
-        event = TaskStatusEvent(task_id=uuid4(), task_name="example", status="RUNNING", tenant_id=tenant_id)
+        event = TaskStatusEvent(
+            type=TASK_STATUS_CHANGED,
+            task_id=uuid4(),
+            task_name="example",
+            status="RUNNING",
+            tenant_id=tenant_id,
+        )
         fake_settings = MagicMock(redis_url="redis://localhost:6379/0", validate_config=MagicMock(return_value=[]))
 
         with (

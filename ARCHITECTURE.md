@@ -213,9 +213,30 @@ task), and are emitted only by `StateTrackingMiddleware` — realtime events
 are 1:1 with state-machine transitions.
 
 `realtime/contracts.py` deliberately **duplicates** the FastAPI service's
-event models (no shared package); the OpenAPI spec exported by the API
-service is the source of truth for clients, and integration tests are the
-guard that keeps the worker's copies in sync.
+event models (no shared package). Local tests check payload serialization and
+delivery; the FastAPI cross-template check detects drift against the API schema.
+
+## Stack contract
+
+The [FastAPI template's Stack contract](https://github.com/mattwwarren/fastapi-template/blob/main/ARCHITECTURE.md#stack-contract)
+defines the shared service layout: API on port 8000, Vite on port 5173, and
+worker health on port 8080. The API's Socket.IO endpoint uses path
+`/ws/socket.io/`. The worker publishes through Redis to room `org:<org_id>`,
+using the supplied `tenant_id` for routing. The API exports the
+[OpenAPI catalog](../specs/openapi.json) relative to each project before client
+type generation.
+
+Each serialized event payload requires a `type` matching its Socket.IO event
+name:
+
+- `task_status_changed` → `TaskStatusEvent.type: Literal["task_status_changed"]`
+- `task_progress` → `TaskProgressEvent.type: Literal["task_progress"]`
+- `task_completed` → `TaskCompletedEvent.type: Literal["task_completed"]`
+- `task_failed` → `TaskFailedEvent.type: Literal["task_failed"]`
+
+Worker tests check serialization and delivery locally. The planned FastAPI
+cross-template check compares generated sibling contracts with the API schema
+and verifies delivery using unmodified sibling `main` revisions.
 
 ## Observability
 

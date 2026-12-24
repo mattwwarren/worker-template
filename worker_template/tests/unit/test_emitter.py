@@ -10,9 +10,19 @@ from uuid import uuid4
 
 import pytest
 import socketio
+from pydantic import ValidationError
 
 from worker_template.realtime import emitter as emitter_mod
-from worker_template.realtime.contracts import TASK_STATUS_CHANGED, TaskStatusEvent
+from worker_template.realtime.contracts import (
+    TASK_COMPLETED,
+    TASK_FAILED,
+    TASK_PROGRESS,
+    TASK_STATUS_CHANGED,
+    TaskCompletedEvent,
+    TaskFailedEvent,
+    TaskProgressEvent,
+    TaskStatusEvent,
+)
 
 if TYPE_CHECKING:
     from worker_template.tests.unit.conftest import _RecordingRedis
@@ -140,31 +150,79 @@ class TestCloseEmitter:
 
 class TestEmitTaskEvent:
     async def test_emits_to_correct_room(self) -> None:
-        """emit_task_event emits to org:{tenant_id} room with JSON payload."""
+        """Every event is typed, validated, and emitted to its tenant room."""
         mock_sio = MagicMock()
         mock_sio.emit = AsyncMock()
         emitter_mod._sio = mock_sio
 
         tenant_id = uuid4()
-        event_data = TaskStatusEvent(
-            task_id=uuid4(),
-            task_name="test_task",
-            status="RUNNING",
-            tenant_id=tenant_id,
+        event_cases = (
+            (
+                TASK_STATUS_CHANGED,
+                "task_status_changed",
+                "task_progress",
+                TaskStatusEvent(
+                    type=TASK_STATUS_CHANGED,
+                    task_id=uuid4(),
+                    task_name="test_task",
+                    status="RUNNING",
+                    tenant_id=tenant_id,
+                ),
+            ),
+            (
+                TASK_PROGRESS,
+                "task_progress",
+                "task_status_changed",
+                TaskProgressEvent(type=TASK_PROGRESS, task_id=uuid4(), completed_steps=1, total_steps=2),
+            ),
+            (
+                TASK_COMPLETED,
+                "task_completed",
+                "task_failed",
+                TaskCompletedEvent(type=TASK_COMPLETED, task_id=uuid4(), task_name="test_task", tenant_id=tenant_id),
+            ),
+            (
+                TASK_FAILED,
+                "task_failed",
+                "task_completed",
+                TaskFailedEvent(
+                    type=TASK_FAILED,
+                    task_id=uuid4(),
+                    task_name="test_task",
+                    error_detail="Something broke",
+                    tenant_id=tenant_id,
+                ),
+            ),
         )
 
-        await emitter_mod.emit_task_event(tenant_id, TASK_STATUS_CHANGED, event_data)
+        for _event_name, _expected_type, substituted_type, event_data in event_cases:
+            payload = event_data.model_dump(mode="json")
 
-        mock_sio.emit.assert_awaited_once()
-        call_args = mock_sio.emit.call_args
-        assert call_args[0][0] == TASK_STATUS_CHANGED
-        assert call_args[0][1] == event_data.model_dump(mode="json")
-        assert call_args[1]["room"] == f"org:{tenant_id}"
+            missing_type = payload.copy()
+            missing_type.pop("type", None)
+            for invalid_payload in (missing_type, payload | {"type": substituted_type}):
+                with pytest.raises(ValidationError) as type_error:
+                    type(event_data).model_validate(invalid_payload)
+                assert type_error.value.errors()[0]["loc"] == ("type",)
+
+        for event_name, _expected_type, _substituted_type, event_data in event_cases:
+            await emitter_mod.emit_task_event(tenant_id, event_name, event_data)
+
+        for call_args, (_emitted_event, expected_wire_type, _ignored_type, emitted_data) in zip(
+            mock_sio.emit.await_args_list, event_cases, strict=True
+        ):
+            payload = call_args[0][1]
+            assert call_args[0][0] == expected_wire_type
+            assert payload["type"] == expected_wire_type
+            assert payload == emitted_data.model_dump(mode="json")
+            assert isinstance(payload["task_id"], str)
+            assert call_args[1]["room"] == f"org:{tenant_id}"
 
     async def test_noop_when_not_initialized(self) -> None:
         """emit_task_event is a no-op when emitter not initialized."""
         tenant_id = uuid4()
         event_data = TaskStatusEvent(
+            type=TASK_STATUS_CHANGED,
             task_id=uuid4(),
             task_name="test_task",
             status="RUNNING",
@@ -172,7 +230,7 @@ class TestEmitTaskEvent:
         )
 
         # Should not raise
-        await emitter_mod.emit_task_event(tenant_id, "test", event_data)
+        await emitter_mod.emit_task_event(tenant_id, TASK_STATUS_CHANGED, event_data)
 
     async def test_handles_emit_exception(self) -> None:
         """emit_task_event logs but does not raise on emit error."""
@@ -182,6 +240,7 @@ class TestEmitTaskEvent:
 
         tenant_id = uuid4()
         event_data = TaskStatusEvent(
+            type=TASK_STATUS_CHANGED,
             task_id=uuid4(),
             task_name="test_task",
             status="RUNNING",
@@ -189,4 +248,4 @@ class TestEmitTaskEvent:
         )
 
         # Should NOT raise
-        await emitter_mod.emit_task_event(tenant_id, "test_event", event_data)
+        await emitter_mod.emit_task_event(tenant_id, TASK_STATUS_CHANGED, event_data)
